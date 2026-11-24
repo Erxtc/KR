@@ -1,88 +1,139 @@
 # kr ui
 
-A browser view of `kr.sqlite` — the objects, the classes that give them
-properties, the assumptions each class requires, and the price of every one of
-those claims.
+A browser view of `kr.sqlite` — every row in the file, read as either a thing or a
+statement.
 
     python ui/serve.py                       # http://127.0.0.1:8788
     python ui/serve.py --port 9000 --db other.sqlite
 
 Standard library only. It reads the same tables as `db/schema.py` but with plain
 `sqlite3`, so it runs against a copy of the database with nothing installed — no
-sqlmodel, no `.env`, no build step. `ui/` is served as three static files plus one
-JSON endpoint; every change is one operation posted back, and the response is the
-new snapshot.
+sqlmodel, no `.env`, no build step. `ui/` is three static files plus one JSON
+endpoint; every change is one operation posted back, and the response is the new
+snapshot.
 
-## The idea it is shaped around
+## The schema it draws
 
-**Every relation is a market.** `NS is country` is not a fact in this database,
-it is a claim with a price — so is `being a scammer requires deliberately
-deceiving people`, and so is `NS.gdp = 1200000000`. Each of those rows carries a
-probability in `[0, 1]`, shown as 0–100%.
+    entity             one table, two shapes:
+                         a thing      name and definition, no hash
+                         a statement  a verb and the hash of its arguments, no name
+    relation_argument  one argument of one statement: which statement, which entity
 
-That is why the schema grew a `belief` column on `is_`,
-`assumptionmatching` and `value`, and why `market` now has a question, a binding
-and a price. `NULL` means *nobody has traded this yet*, which is deliberately
-different from 0.5 and is drawn differently — a dashed pill instead of a solid
-one.
+Two tables, one idea: **there are only entities, and a statement is one of them.**
+A class and a verb are not tables, they are things that statements talk about.
+`is(country, class)` is what makes `country` a class; a thing is a verb only because
+statements use it as one. Nothing stores which is which, so this module never decides:
+it shows what the statements say.
 
-### The one derived number
+The shapes cannot mix — the CHECK on `entity` allows a row with a name and a
+definition, or a row with a verb and a hash, and nothing else. That also means a
+statement is a row like any other, with its own id, so `relation_argument` can point at
+one: a statement can be an argument of another statement. That is the one thing the
+previous schema could not express, and it is what lets the file talk about a claim
+instead of only about the world.
 
-A class applies as strongly as its weakest requirement, so:
+`entity.arguments_hash` is the statement's identity: the verb's id and the ids of its
+arguments, sorted, hashed. Stating the same thing twice is not a second row, it is the
+statement already there — and the same is true when the arguments come in a different
+order, because they are a set. It is computed in exactly one place, `db/key.py`, which
+`main.py` and this module both call, so a statement written in a notebook is found by
+the UI and the other way round.
 
-    criterion(class) = min(price of the assumptions it requires)
-    support(claim)   = min(price of the claim, criterion(class) it points at)
-    gap              = price of the claim − criterion
+`relation_argument` has no position column. The order rows come back in is the order
+they were written — `rowid` order — which is how they are *read*, never part of what
+they mean. Two consequences worth knowing: `is(Sweden, country)` and `is(country,
+Sweden)` are the same row, so the file cannot tell them apart; and a `VACUUM` is
+allowed to renumber `rowid`s, which would reorder the words of a sentence without
+changing any statement.
 
-`NS is a scammer` at 99% resting on a class whose criterion is 40% has a gap of
-+59%: belief the claim does not pay for. That gap is the fragility number — where
-an assumption is most likely to break next — and it is surfaced per claim, on the
-board, and as a warning in **gaps**.
+## Read as a function
+
+A statement is drawn as `verb(name: argument, name: argument)` — the row read as a
+function of its named arguments. The names are not invented here: they are statements
+in the file, in two spellings.
+
+    relation_args(<verb>, <name>, <name>)     the verb's arguments, in order
+    relation_args(<statement>, <name>, <value>)   one argument of one statement
+    has(<verb>, <name>, <name>)               the same as the first, older spelling
+
+So `relation_args(has_attribute, Entity, attribute)` says `has_attribute` takes two
+arguments, called `Entity` and `attribute`, and
+`relation_args(has_attribute(country, GDP), subject, country)` says that in *that*
+statement the argument `country` is called `subject`.
+
+Nothing enforces either spelling. The store reads them, applies them, and reports where
+they do not hold — which is the useful part, because a name is easy to write wrong:
+
+- `#2` is an argument no name reaches, because the verb declares fewer arguments than
+  the statement has, or nothing at all;
+- a name whose `value` is not one of the statement's arguments is kept and marked red.
+  `relation_args(has_attribute(country, GDP), object, attribute)` names an `object` the
+  statement does not have, so `has_attribute` reads
+  `has_attribute(subject: country, attribute: GDP)` with `object: attribute` listed as a
+  false name;
+- a verb whose arguments are declared twice is reported once, and only the first
+  declaration is used.
+
+The toggle in the top bar switches every statement between the function form and the
+plain `verb(argument, argument)` the table actually holds.
 
 ## What is on screen
 
 | view | what it answers |
 | --- | --- |
-| **markets** | every claim in the database with its price, what it rests on, and its gap. The book. |
-| **objects** | what a thing is: its classes, its values, and the assumptions it inherits |
-| **classes** | the membership test: definition, required assumptions (priced), instances, sub-classes |
-| **assumptions** | which classes require it and which objects therefore rest on it |
-| **gaps** | what cannot be checked yet: unpriced criteria, claims above their criterion, self-defining classes, orphans |
+| **statements** | every statement-shaped row, as `verb(name: argument)` or `verb(argument)` |
+| **things** | every name-shaped row, and every statement it is the verb of or is named in |
+| **gaps** | what the statements do not back up: arguments naming ids that are not in the table, names that point at nothing, a verb whose arguments are declared twice, two things with one name, definitions that only restate the name, things nothing is said about, statements with no date |
 
-Every price is the same control in the same place: click it, type `62%` or `0.62`
-or `62`, enter. Values are numbers with a price attached. Prices live in the
-database, not in the tab, so two tabs see one book.
+Clicking a verb or an argument opens that row, which is how you walk the graph: a
+thing's page lists the statements it appears in, and each of those names more rows.
+
+`?tail` is an argument whose id is not in the entity table. The statement is still
+there and still has its identity; only what it pointed at is missing. A statement
+written in green mono is a statement standing where a thing can stand — an argument or
+a verb that is itself a claim.
+
+The UI says "thing" for the name-shaped row, because "entity" is the table and a
+statement is an entity too. The operations say `entity.create` and so on because they
+are table operations.
 
 ## Files
 
-    ui/krstore.py   the seven tables read and written in plain SQL, plus the joins
+    ui/krstore.py   the two tables in plain SQL, the joins, the flags
     ui/serve.py     the HTTP server: static files, /api/state, /api/mutate
     ui/index.html   the shell
-    ui/app.js       render + post; it never decides what a claim inherits
+    ui/app.js       render + post; it never decides what a thing is
     ui/app.css      one dark panel, one type scale
-
-`ui/krstore.py` also computes the derived numbers and the gap list, so the
-browser is a renderer rather than a second, subtly different model of the same
-data.
 
 ## Writing
 
-Writes go straight to `kr.sqlite`. The first change in a session copies the file
-into `ui/backups/` (last ten kept) and the copy is shown in the footer as the
-undo. Nothing else versions the data: the schema has no history table.
+Writes go straight to `kr.sqlite`. The first change in a session copies the file into
+`ui/backups/` (last ten kept) and the footer shows the copy as the undo.
 
-Two rules the schema does not enforce, enforced in `krstore.py` instead:
+Operations: `entity.create`, `entity.update`, `entity.delete`, `statement.create`,
+`statement.delete`.
 
-* one value per (class, object) — two numbers for one slot would mean nothing;
-* deletes take their edges with them (`PRAGMA foreign_keys` is on, so children go
-  first).
+Rules the schema does not spell out, enforced in `krstore.py`:
 
-## Migration
+- a definition is unique (the database says so too, case-insensitively) and a name is
+  not — two things may share a name, and only the definition tells them apart;
+- a statement needs at least one argument; every argument must be an existing row, and
+  either shape will do; the verb must be a thing, not a statement;
+- a statement is written whole, never edited in place: changing an argument would make
+  it a different statement with a different hash, so delete it and state the new one;
+- deleting a row deletes every statement that names it, and then every statement that
+  names one of those, until nothing is left pointing at a hole.
 
-New databases get the price columns from `create_all`. An existing one does not,
-so:
+## What is not modelled yet
 
-    python db/migrate_market.py
+`entity` has no time column, so a statement that can change — a country's GDP, a
+club's manager — is written as if it always held. It has no price column either: a
+statement can now be the *subject* of other statements, which is what a market needs,
+but nothing yet records what anyone believes about one. The UI invents neither, and
+lists "statements are not dated" under gaps.
 
-Idempotent, prints what it added, and leaves a `kr.bak-<timestamp>.sqlite` copy
-next to the file before it touches anything.
+Each is one column away, and each needs the same two small changes — read it in
+`krstore.state` and draw it on the statement page:
+
+    alter table entity add column valid_from TEXT;   -- when it held
+    alter table entity add column belief REAL;       -- the market

@@ -1,29 +1,33 @@
 /* Knowledge Router UI.
  *
- * Every relation is a market, so every claim is drawn the same way: a name, a
- * probability, and what it rests on. One snapshot in, one operation out - the
- * server assembles the joins (ui/krstore.py), so this file renders and posts and
- * never decides for itself what a claim inherits.
+ * Two tables: entity and relation_argument. `entity` holds both shapes - a thing (a
+ * name and a definition) and a statement (a verb and the hash of its arguments), never
+ * both and never neither, as the CHECK on the table says. So a statement is a row like
+ * any other, with an id, and another statement can take it as an argument.
+ *
+ * This file never decides what a row *is*: it reads the shape and draws the statements
+ * that name it. A class and a verb are stored nowhere - `is(country, class)` is what
+ * makes country a class, and a thing is a verb only because statements use it as one.
+ *
+ * A statement is identified by its verb and the set of its arguments, hashed. The
+ * arguments are drawn in the order they were written, which is how the database hands
+ * them back and nothing more - the order is not part of the statement.
  */
 
 const S = {
   data: null,
-  view: "markets",
-  sel: null, // {kind, id}
+  view: "statements",
+  sel: null, // {kind: "thing"|"statement"|"issue", id}
   filter: "",
-  edit: null, // {field:"name"|"definition", kind, id}
-  editPrice: null, // {table, id}
-  editValue: null, // value row id
+  mode: "call", // how a statement is drawn: verb(name: argument) or verb(argument)
+  dialog: "thing", // what the new-thing dialog is currently making
 };
 
-const VIEWS = ["markets", "objects", "classes", "assumptions", "gaps"];
-const VIEW_KIND = { objects: "object", classes: "class", assumptions: "assumption", markets: "market" };
+const VIEWS = ["statements", "things", "gaps"];
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const pct = (p) => (p === null || p === undefined ? "—" : `${Math.round(p * 100)}%`);
-const gapWarn = () => S.data?.gap_warn ?? 0.2;
 
 /* ---------- server ---------- */
 
@@ -43,1159 +47,657 @@ async function mutate(op, body = {}) {
   const payload = await res.json();
   if (!res.ok) throw new Error(payload.error || `mutate: ${res.status}`);
   S.data = payload;
-  S.edit = null;
-  S.editPrice = null;
-  S.editValue = null;
   return payload;
 }
 
-/* ---------- lookups ---------- */
+const things = () => S.data.things;
+const statements = () => S.data.statements;
+const thingById = (id) => things().find((e) => e.id === id);
+const statementById = (id) => statements().find((s) => s.id === id);
+const statementsWith = (id) => statements().filter((s) => s.args.some((a) => a.id === id));
+const statementsOf = (id) => statements().filter((s) => s.verb_id === id);
 
-const pool = (kind) =>
-  kind === "class" ? S.data.classes : kind === "object" ? S.data.objects : S.data.assumptions;
-const byId = (kind, id) => pool(kind).find((x) => x.id === id);
-const classes = () => S.data.classes;
-const objects = () => S.data.objects;
-const assumptions = () => S.data.assumptions;
-const claims = () => S.data.prices || [];
+/* ---------- a statement: verb(argument, argument) ---------- */
 
-function edgeId(aId, bId) {
-  const hit = (S.data.edges || []).find((e) => e.a_id === aId && e.b_id === bId);
-  return hit ? hit.id : null;
+function link(id, name, cls) {
+  return `<a class="${cls}" href="#/thing/${id}">${esc(name)}</a>`;
 }
 
-/* ---------- a price, always the same shape ---------- */
-
-function priceControl(table, id, p, opts = {}) {
-  if (S.editPrice && S.editPrice.table === table && S.editPrice.id === id) {
-    return `<input class="pinput" id="priceInput" data-table="${esc(table)}" data-id="${esc(id)}"
-      value="${p === null || p === undefined ? "" : pct(p)}" placeholder="—" spellcheck="false" autocomplete="off" />`;
+function argHTML(a) {
+  if (a.kind === "gone") {
+    // the row it named is no longer in the entity table; the argument is still here
+    return `<span class="gone" title="id ${esc(a.id)} is gone">?${esc(a.id.slice(-6))}</span>`;
   }
-  const warn = opts.warn ? " warn" : "";
-  const unpriced = p === null || p === undefined ? " unpriced" : "";
-  const title = opts.title || (p === null ? "unpriced — click to stake an opinion" : "click to change the price");
-  return `<button class="price${unpriced}${warn}" data-act="edit-price" data-table="${esc(table)}" data-id="${esc(id)}"
-    title="${esc(title)}">${pct(p)}</button>`;
+  if (a.kind === "statement") {
+    // an argument that is itself a claim: a row like any other, pointed at twice
+    return `<a class="stmtref" href="#/statement/${a.id}" title="a statement, used as an argument">${esc(a.label)}</a>`;
+  }
+  return link(a.id, a.name, "ent");
 }
 
-function bar(p, warn) {
-  if (p === null || p === undefined) return `<div class="bar none"><i style="width:100%"></i></div>`;
-  return `<div class="bar${warn ? " warn" : ""}"><i style="width:${Math.round(p * 100)}%"></i></div>`;
+function verbHTML(s) {
+  if (s.verb_kind === "statement") {
+    return `<a class="stmtref" href="#/statement/${s.verb_id}" title="a statement, used as a verb">${esc(s.verb)}</a>`;
+  }
+  if (s.verb_kind === "gone") return `<span class="gone" title="this verb is gone">${esc(s.verb)}</span>`;
+  return link(s.verb_id, s.verb, "verb");
+}
+
+/** The argument names the file declares for this statement's verb, if any. */
+function sigOf(s) {
+  return (S.data.signatures || {})[s.verb_id] || null;
+}
+
+/** A name the file gives to an argument that this statement does not hold. */
+function offBindings(s) {
+  return (s.bindings || []).filter((b) => !b.fits);
+}
+
+/** Declared arguments and written arguments disagree: the expression does not fit. */
+function misfit(s) {
+  return Boolean(sigOf(s)) && !s.fits;
+}
+
+/** verb(argument, argument) - the row as the table holds it. */
+function plainHTML(s) {
+  const args = s.args.map(argHTML).join(`<span class="comma">, </span>`);
+  return `${verbHTML(s)}<span class="paren">(</span>${args}<span class="paren">)</span>`;
+}
+
+/** verb(name: argument, name: argument) - the row read as a function of its arguments. */
+function callHTML(s) {
+  const sig = sigOf(s);
+  const parts = s.args.map((a, i) => {
+    const key = a.role
+      ? `<span class="kw">${esc(a.role)}</span>`
+      : `<span class="kw off" title="${sig ? "the declaration does not name this position" : "this verb's arguments are not declared"}">#${i + 1}</span>`;
+    return `${key}<span class="colon">: </span>${argHTML(a)}`;
+  });
+  return `${verbHTML(s)}<span class="paren">(</span>${parts.join(`<span class="comma">, </span>`)}<span class="paren">)</span>`;
+}
+
+function stmtHTML(s) {
+  return S.mode === "call" ? callHTML(s) : plainHTML(s);
+}
+
+/** The one-line summary under a statement: how much is wrong with it, in order of severity. */
+function stmtMeta(s) {
+  const meta = [`${s.args.length} argument${s.args.length === 1 ? "" : "s"}`];
+  if (s.holes) meta.push(`${s.holes} gone`);
+  if (misfit(s)) meta.push(`${sigOf(s).roles.length} declared`);
+  const off = offBindings(s).length;
+  if (off) meta.push(`${off} name${off === 1 ? "s" : ""} nothing`);
+  return meta;
+}
+
+function stmtWarn(s) {
+  return Boolean(s.holes || s.verb_kind === "gone" || misfit(s) || offBindings(s).length);
+}
+
+function stmtCard(s) {
+  const meta = stmtMeta(s);
+  const warn = stmtWarn(s);
+  return `<div class="stmt${warn ? " warn" : ""}" data-act="open-statement" data-id="${s.id}">
+    <span class="line">${stmtHTML(s)}</span>
+    <span class="sub${warn ? " warn" : ""}">${esc(meta.join(" · "))}</span>
+  </div>`;
+}
+
+/* ---------- routing ---------- */
+
+function parseHash() {
+  const [kind, id] = location.hash.replace(/^#\/?/, "").split("/");
+  if (kind === "thing" && id) {
+    S.view = "things";
+    S.sel = { kind, id };
+    return;
+  }
+  if (kind === "statement" && id) {
+    S.view = "statements";
+    S.sel = { kind, id };
+    return;
+  }
+  if (kind === "issue" && id) {
+    S.view = "gaps";
+    S.sel = { kind, id };
+    return;
+  }
+  S.view = VIEWS.includes(kind) ? kind : "statements";
+  S.sel = null;
+}
+
+function go(kind, id) {
+  location.hash = id ? `#/${kind}/${id}` : `#/${kind}`;
 }
 
 /* ---------- chrome ---------- */
 
 function renderChrome() {
   const d = S.data;
-  const books = claims();
-  const priced = books.filter((c) => c.belief !== null);
-  $("#nMarkets").textContent = books.length;
-  $("#nObjects").textContent = d.counts.objects;
-  $("#nClasses").textContent = d.counts.classes;
-  $("#nAssumptions").textContent = d.counts.assumptions;
-  const warnings = d.issues.filter((i) => i.level === "warn").length;
+  $("#nStatements").textContent = d.counts.statements;
+  $("#nEntities").textContent = d.counts.things;
   $("#nIssues").textContent = d.issues.length;
-  $("#nIssues").classList.toggle("warn", warnings > 0);
+  $("#nIssues").classList.toggle("warn", d.issues.some((i) => i.level === "warn"));
 
   for (const tab of document.querySelectorAll(".tab")) {
     tab.setAttribute("aria-selected", String(tab.dataset.view === S.view));
   }
 
+  const mode = $("#modeBtn");
+  mode.textContent = S.mode === "call" ? "f(name: x)" : "f(x)";
+  mode.setAttribute("aria-pressed", String(S.mode === "call"));
+  mode.title =
+    S.mode === "call" ? "drawn as a function of its named arguments — click for the plain call" : "drawn as a plain call — click for named arguments";
+
+  const n = d.counts;
   $("#sideFoot").innerHTML =
-    `${books.length} claims · ${priced.length} priced · ${books.length - priced.length} unpriced<br>` +
-    `${d.counts.objects} objects · ${d.counts.classes} classes · ${d.counts.assumptions} assumptions<br>` +
-    `${d.counts.values} values · ${d.counts.markets} questions<br>` +
-    `<span title="${esc(d.db)}">${esc(d.db.split(/[\\/]/).pop())}</span>` +
-    (d.backup ? `<br><span title="${esc(d.backup)}">undo: ${esc(d.backup.split(/[\\/]/).pop())}</span>` : "");
+    `${n.statements} statements · ${n.things} things<br>` +
+    `${n.arguments} arguments${n.holes ? ` · <span class="warn-text">${n.holes} pointing at nothing</span>` : ""}<br>` +
+    `${n.rows} rows in one table<br>` +
+    `<span title="${esc(d.db)}">${esc(d.db.split(/[\\/]/).pop())}</span>`;
 }
 
 /* ---------- list ---------- */
 
-function listRows() {
+function issueRows() {
+  return S.data.issues.map((issue, index) => ({ id: String(index), title: issue.title, meta: issue.detail, issue }));
+}
+
+function rows() {
   const q = S.filter.trim().toLowerCase();
-  const hit = (t) => !q || String(t || "").toLowerCase().includes(q);
+  const hit = (...fields) => !q || fields.some((f) => String(f || "").toLowerCase().includes(q));
 
   if (S.view === "gaps") {
-    return S.data.issues
-      .filter((i) => hit(i.title) || hit(i.detail))
-      .map((i) => ({
-        id: `${i.level}:${i.title}`,
-        kind: i.level === "warn" ? "gap" : "note",
-        name: i.title,
-        meta: i.detail,
-        warn: i.level === "warn",
-        ref: i.ref || null,
-        price: null,
+    return issueRows()
+      .filter((r) => hit(r.title, r.meta))
+      .map((r) => ({ id: r.id, title: r.title, meta: r.meta, level: r.issue.level }));
+  }
+  if (S.view === "things") {
+    return things()
+      .filter((e) => hit(e.name, e.definition))
+      .map((e) => ({
+        id: e.id,
+        title: e.name,
+        meta: e.definition || "(no definition)",
+        tag: e.verbs ? `verb ×${e.verbs}` : "",
+        empty: !e.mentions,
       }));
   }
-
-  if (S.view === "markets") {
-    return claims()
-      .filter((c) => hit(c.claim) || hit(c.object) || hit(c.subject))
-      .slice()
-      .sort((a, b) => (b.belief ?? -1) - (a.belief ?? -1))
-      .map((c) => ({
-        id: c.id,
-        kind: c.kind,
-        name: c.claim,
-        meta:
-          c.belief === null
-            ? "unpriced — nobody has staked"
-            : c.gap !== null && c.gap !== undefined && c.gap >= gapWarn()
-            ? `${pct(c.gap)} above what it rests on`
-            : `rests on ${c.weakest ? c.weakest : "itself"}`,
-        warn: c.gap !== null && c.gap !== undefined && c.gap >= gapWarn(),
-        ref: c.href,
-        price: c.belief,
-        priceWarn: c.gap !== null && c.gap !== undefined && c.gap >= gapWarn(),
-      }));
-  }
-
-  if (S.view === "objects") {
-    return objects()
-      .filter((o) => hit(o.name) || hit(o.definition))
-      .map((o) => {
-        const worst = o.classes
-          .filter((c) => c.belief !== null)
-          .sort((a, b) => a.belief - b.belief)[0];
-        return {
-          id: o.id,
-          kind: "object",
-          name: o.name,
-          meta: o.classes.length ? o.classes.map((c) => c.class_name).join(" · ") : "no class",
-          warn: !o.classes.length,
-          ref: { kind: "object", id: o.id },
-          price: worst ? worst.belief : null,
-          priceWarn: o.classes.some((c) => c.gap !== null && c.gap >= gapWarn()),
-        };
-      });
-  }
-
-  if (S.view === "classes") {
-    return classes()
-      .filter((c) => hit(c.name) || hit(c.definition))
-      .map((c) => {
-        const bare = !c.assumptions.length && !c.inherited.length;
-        const crit = c.criterion.p === null ? (bare ? "no assumptions" : "criterion unpriced") : `criterion ${pct(c.criterion.p)}`;
-        return {
-          id: c.id,
-          kind: "class",
-          name: c.name,
-          meta: `${crit} · ${c.instances.length} instance${c.instances.length === 1 ? "" : "s"}`,
-          warn: bare || c.criterion.p === null,
-          ref: { kind: "class", id: c.id },
-          price: c.criterion.p,
-          priceWarn: bare,
-        };
-      });
-  }
-
-  return assumptions()
-    .filter((a) => hit(a.name) || hit(a.definition))
-    .map((a) => {
-      const worst = a.classes.filter((c) => c.belief !== null).sort((x, y) => x.belief - y.belief)[0];
-      return {
-        id: a.id,
-        kind: "assumption",
-        name: a.name,
-        meta: a.classes.length
-          ? `required by ${a.classes.map((c) => c.name).join(", ")}`
-          : "required by nothing",
-        warn: !a.classes.length,
-        ref: { kind: "assumption", id: a.id },
-        price: worst ? worst.belief : null,
-        priceWarn: !a.classes.length,
-      };
-    });
+  return statements()
+    .filter((s) => hit(s.label, s.verb))
+    .map((s) => ({
+      id: s.id,
+      title: s.label,
+      html: stmtHTML(s),
+      meta: stmtMeta(s).join(" · "),
+      warn: stmtWarn(s),
+    }));
 }
 
 function renderList() {
-  const rows = listRows();
-  $("#listTitle").textContent = S.view === "gaps" ? "what cannot be checked" : S.view;
-  $("#listCount").textContent = rows.length;
-  const selId = S.sel ? S.sel.id : null;
+  const list = rows();
+  $("#listTitle").textContent = S.view;
+  $("#listCount").textContent = list.length;
 
-  $("#list").innerHTML = rows.length
-    ? rows
-        .map(
-          (r) => `<button class="row${r.warn ? " warn" : ""}" role="option" data-act="pick" data-id="${esc(r.id)}"
-             data-kind="${esc(r.kind)}" aria-selected="${String(r.id === selId)}" data-ref='${esc(JSON.stringify(r.ref))}'>
-            <span class="t">
-              <span class="nm">${esc(r.name)}</span>
-              ${r.price !== undefined ? `<span class="p${r.price === null ? " unpriced" : ""}${r.priceWarn ? " warn" : ""}">${pct(r.price)}</span>` : ""}
-              <span class="kind">${esc(r.kind)}</span>
-            </span>
-            <span class="m">${esc(r.meta)}</span>
-          </button>`
-        )
-        .join("")
-    : `<div class="empty">nothing matches “${esc(S.filter)}”</div>`;
-}
-
-/* ---------- navigation ---------- */
-
-function select(kind, id) {
-  S.sel = { kind, id };
-  S.edit = null;
-  S.editPrice = null;
-  S.editValue = null;
-  S.view = kind === "object" ? "objects" : kind === "class" ? "classes" : "assumptions";
-  location.hash = `#/${S.view}/${id}`;
-  render();
-}
-
-function jump(ref) {
-  if (!ref) return toast("this row has nothing to open", true);
-  select(ref.kind, ref.id);
-}
-
-/* ---------- detail scaffolding ---------- */
-
-function headHTML(kind, item, extra = "") {
-  const editing = S.edit && S.edit.field === "name" && S.edit.id === item.id;
-  const title = editing
-    ? `<input class="nameinput" id="editName" value="${esc(item.name)}" style="font-size:24px;font-weight:600;width:100%;background:var(--bg);border:1px solid var(--line-2);border-radius:8px;padding:6px 9px;outline:none" />`
-    : `<h1>${esc(item.name)}</h1>`;
-  const actions = editing
-    ? `<button class="btn tiny primary" data-act="save-name" data-kind="${kind}" data-id="${item.id}">save</button>
-       <button class="btn tiny" data-act="cancel-edit">cancel</button>`
-    : `<button class="btn ghost tiny" data-act="edit-name" data-kind="${kind}" data-id="${item.id}" title="rename">rename</button>
-       <button class="btn ghost tiny danger" data-act="delete" data-kind="${kind}" data-id="${item.id}" title="delete">delete</button>`;
-  return `<div class="crumb">${kind}${extra}</div>
-    <div class="head"><div class="grow">${title}</div><div class="head-actions">${actions}</div></div>`;
-}
-
-function definitionHTML(kind, item) {
-  if (S.edit && S.edit.field === "definition" && S.edit.id === item.id) {
-    return `<div class="def-edit">
-      <textarea id="editDef" autofocus placeholder="what the name means">${esc(item.definition)}</textarea>
-      <div style="display:grid;gap:6px;align-content:start">
-        <button class="btn tiny primary" data-act="save-def" data-kind="${kind}" data-id="${item.id}">save</button>
-        <button class="btn tiny" data-act="cancel-edit">cancel</button>
-      </div>
-    </div>`;
+  if (!list.length) {
+    $("#list").innerHTML = `<div class="empty">nothing</div>`;
+    return;
   }
-  const def = String(item.definition || "").trim();
-  return `${
-    def
-      ? `<div class="definition">${esc(def)}</div>`
-      : `<div class="definition missing">no definition yet — a name without a definition cannot be applied the same way twice</div>`
-  }
-  <div><button class="btn ghost tiny" data-act="edit-def" data-kind="${kind}" data-id="${item.id}">${
-    def ? "edit definition" : "add definition"
-  }</button></div>`;
-}
-
-function warnPills(kind, item) {
-  const out = [];
-  const def = String(item.definition || "").trim();
-  if (kind === "class") {
-    if (!def) out.push(`<span class="pill warn">no definition</span>`);
-    else if (def.toLowerCase() === item.name.toLowerCase()) out.push(`<span class="pill warn">definition restates the name</span>`);
-    if (!item.assumptions.length && !item.inherited.length) out.push(`<span class="pill warn">no assumptions</span>`);
-    else if (item.criterion.p === null) out.push(`<span class="pill warn">criterion unpriced</span>`);
-    else out.push(`<span class="pill ok">criterion ${pct(item.criterion.p)}</span>`);
-  }
-  if (kind === "assumption" && !item.classes.length) out.push(`<span class="pill warn">required by nothing</span>`);
-  if (kind === "object" && !item.classes.length) out.push(`<span class="pill warn">no class</span>`);
-  return out.length ? `<div class="chips" style="margin-top:12px">${out.join("")}</div>` : "";
-}
-
-function selectOptions(items, placeholder) {
-  return [`<option value="">${esc(placeholder)}</option>`]
-    .concat(items.map((i) => `<option value="${esc(i.id)}">${esc(i.name)}</option>`))
-    .join("");
-}
-
-/* ---------- object ---------- */
-
-function membershipChip(o, c) {
-  const warn = c.gap !== null && c.gap >= gapWarn();
-  const sub = c.criterion === null
-    ? "criterion unpriced"
-    : warn
-    ? `${pct(c.gap)} above its criterion (${pct(c.criterion)})`
-    : `criterion ${pct(c.criterion)} · holds`;
-  return `<div class="chip${warn ? " gap-warn" : ""}">
-    <span class="topline">
-      <button class="nm" data-act="open" data-kind="class" data-id="${esc(c.class_id)}">${esc(c.class_name)}</button>
-      ${priceControl("is_", c.id, c.belief)}
-      <button class="x" data-act="unlink-edge" data-id="${esc(c.id)}" title="remove">×</button>
-    </span>
-    ${bar(c.belief, warn)}
-    <span class="sub${warn ? " warn" : ""}">${esc(sub)}</span>
-  </div>`;
-}
-
-function restedChip(a) {
-  const chain = (a.chain || []).map((s) => `${s.label} ${pct(s.p)}`).join("  →  ");
-  return `<div class="chip">
-    <span class="topline">
-      <button class="nm" data-act="open" data-kind="assumption" data-id="${esc(a.id)}">${esc(a.name)}</button>
-    </span>
-    ${bar(a.p, false)}
-    <span class="sub" title="${esc(chain)}">supported at ${pct(a.p)} · via ${esc(a.via.join(", "))}</span>
-    ${a.weakest ? `<span class="sub">weakest: ${esc(a.weakest)}</span>` : ""}
-  </div>`;
-}
-
-function valueRow(kind, id, name, v) {
-  const isOpen = S.editValue === v.id;
-  return `<div class="r">
-    <button class="k" data-act="open" data-kind="${kind}" data-id="${esc(id)}">${esc(name)}</button>
-    <span class="cell">
-      ${
-        isOpen
-          ? `<input class="vinput" id="valueInput" data-id="${esc(v.id)}" type="number" step="1" value="${esc(v.value)}" />`
-          : `<button class="vnum" data-act="edit-value" data-id="${esc(v.id)}" title="click to change the number">${esc(v.value)}</button>`
-      }
-      ${priceControl("value", v.id, v.belief, { title: "how much the number is believed" })}
-    </span>
-    <button class="x" data-act="clear-value" data-id="${esc(v.id)}" title="remove">×</button>
-  </div>`;
-}
-
-function renderObject(o) {
-  const valued = new Set(o.values.map((v) => v.class_id));
-  const freeClasses = classes().filter((c) => !valued.has(c.id));
-  const extra =
-    o.all_classes.length > o.classes.length
-      ? `<div class="note" style="margin-top:10px">by class, also: ${o.all_classes
-          .filter((c) => !o.classes.some((d) => d.class_id === c.id))
-          .map((c) => `<b>${esc(c.name)}</b>${c.via && c.via !== c.name ? ` (via ${esc(c.via)})` : ""}`)
-          .join(", ")}</div>`
-      : "";
-
-  const restsOn = o.assumptions.length
-    ? `<div class="chips">${o.assumptions.map(restedChip).join("")}</div>`
-    : `<p class="note">Nothing is asserted. ${
-        o.classes.length ? "Its classes carry no assumptions, so there is no test." : "It belongs to no class, so there is nothing to test."
-      }</p>`;
-
-  return `${headHTML("object", o)}
-    ${definitionHTML("object", o)}
-    ${warnPills("object", o)}
-
-    <div class="sect">
-      <div class="sect-head"><h2>is a</h2><span class="n">${o.classes.length}</span></div>
-      ${
-        o.classes.length
-          ? `<div class="chips">${o.classes.map((c) => membershipChip(o, c)).join("")}</div>`
-          : `<p class="note">No class, so no properties. An object without properties has nothing to observe.</p>`
-      }
-      ${extra}
-      <div class="addline">
-        <select id="addClassPick">${selectOptions(
-          classes().filter((c) => !o.classes.some((d) => d.class_id === c.id)),
-          "add a class…"
-        )}</select>
-        <input class="pricetext" id="addClassPrice" placeholder="price…" spellcheck="false" />
-        <button class="btn tiny" data-act="add-class" data-object="${esc(o.id)}">add</button>
-        <span class="hint">a class with no price is a claim nobody has staked on</span>
-      </div>
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>values</h2><span class="n">${o.values.length}</span></div>
-      ${
-        o.values.length
-          ? `<div class="kv">${o.values.map((v) => valueRow("class", v.class_id, v.class_name, v)).join("")}</div>`
-          : `<p class="note">No parametric value. A class with a number is a property, so <b>${esc(o.name)}</b> has none yet.</p>`
-      }
-      <div class="addline">
-        <select id="addValueClass">${selectOptions(freeClasses, freeClasses.length ? "which class…" : "every class already has a value")}</select>
-        <input id="addValueNum" type="number" step="1" placeholder="number" />
-        <input class="pricetext" id="addValuePrice" placeholder="price…" spellcheck="false" />
-        <button class="btn tiny" data-act="add-value" data-object="${esc(o.id)}">set</button>
-      </div>
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>rests on</h2><span class="n">${o.assumptions.length}</span></div>
-      ${restsOn}
-    </div>`;
-}
-
-/* ---------- class ---------- */
-
-function requirementChip(c, a) {
-  const def = String(a.definition || "").trim();
-  const sub = def && def.toLowerCase() !== a.name.trim().toLowerCase() ? `<span class="sub">${esc(def.slice(0, 70))}</span>` : "";
-  return `<div class="chip">
-    <span class="topline">
-      <button class="nm" data-act="open" data-kind="assumption" data-id="${esc(a.id)}">${esc(a.name)}</button>
-      ${priceControl("assumptionmatching", a.matching_id, a.belief, { title: "how true is “being this class requires this”" })}
-      <button class="x" data-act="unlink-assumption" data-id="${esc(a.matching_id)}" title="remove">×</button>
-    </span>
-    ${bar(a.belief, false)}
-    ${sub}
-  </div>`;
-}
-
-function linkChip(kind, item, edgeTable, edgeRow, extraSub) {
-  return `<div class="chip">
-    <span class="topline">
-      <button class="nm" data-act="open" data-kind="${kind}" data-id="${esc(item.id)}">${esc(item.name)}</button>
-      ${priceControl("is_", edgeRow, item.belief)}
-      <button class="x" data-act="unlink-edge" data-id="${esc(edgeRow)}" title="remove">×</button>
-    </span>
-    ${bar(item.belief, false)}
-    <span class="sub">${esc(extraSub)}</span>
-  </div>`;
-}
-
-function renderClass(c) {
-  const others = classes().filter((x) => x.id !== c.id && !c.superclasses.some((s) => s.id === x.id));
-  const freeAssumptions = assumptions().filter((a) => !c.assumptions.some((x) => x.id === a.id));
-  const freeObjects = objects().filter((o) => !c.instances.some((x) => x.id === o.id));
-
-  const criterion = c.criterion;
-  const critLine =
-    criterion.of === 0
-      ? `Nothing has to be true for something to be a <b>${esc(c.name)}</b>, so the class cannot be checked.`
-      : criterion.p === null
-      ? `${criterion.of} requirement${criterion.of === 1 ? "" : "s"}, none of them priced. The class is a definition with no market yet.`
-      : `The class applies at <b>${pct(criterion.p)}</b> — its weakest requirement${
-          criterion.weakest ? `, “${esc(criterion.weakest)}”` : ""
-        }. ${criterion.priced} of ${criterion.of} priced.`;
-
-  const instances = c.instances.length
-    ? `<div class="chips">${c.instances
-        .map((i) => {
-          const warn = i.gap !== null && i.gap >= gapWarn();
-          return `<div class="chip${warn ? " gap-warn" : ""}">
-            <span class="topline">
-              <button class="nm" data-act="open" data-kind="object" data-id="${esc(i.id)}">${esc(i.name)}</button>
-              ${priceControl("is_", i.edge_id, i.belief)}
-              <button class="x" data-act="unlink-edge" data-id="${esc(i.edge_id)}" title="remove">×</button>
-            </span>
-            ${bar(i.belief, warn)}
-            <span class="sub${warn ? " warn" : ""}">${
-              warn ? `${pct(i.gap)} above what the class asks` : i.belief === null ? "unpriced" : "within its criterion"
-            }</span>
-          </div>`;
-        })
-        .join("")}</div>`
-    : `<p class="note">Nothing is a <b>${esc(c.name)}</b>. The class states a test nobody is filed under.</p>`;
-
-  const relations =
-    c.superclasses.length || c.subclasses.length
-      ? `<div class="chips">
-          ${c.superclasses.map((s) => linkChip("class", s, "is_", s.edge_id, "is a (inherits its assumptions)")).join("")}
-          ${c.subclasses
-            .map((s) => linkChip("class", s, "is_", s.edge_id, `is a ${c.name}`))
-            .join("")}
-        </div>`
-      : `<p class="note">No sub-classes. A class of a class is how one criterion gets reused.</p>`;
-
-  return `${headHTML("class", c)}
-    ${definitionHTML("class", c)}
-    ${warnPills("class", c)}
-
-    <div class="sect">
-      <div class="sect-head"><h2>criterion</h2><span class="n">${c.assumptions.length}</span><span class="spacer"></span>
-        <span class="n">${criterion.p === null ? "unpriced" : `applies at ${pct(criterion.p)}`}</span>
-      </div>
-      <p class="note">${critLine}</p>
-      ${
-        c.assumptions.length
-          ? `<div class="chips" style="margin-top:10px">${c.assumptions.map((a) => requirementChip(c, a)).join("")}</div>`
-          : ""
-      }
-      ${
-        c.inherited.length
-          ? `<div class="chips" style="margin-top:10px">${c.inherited
-              .map(
-                (a) => `<div class="chip"><span class="topline">
-                  <button class="nm" data-act="open" data-kind="assumption" data-id="${esc(a.id)}">${esc(a.name)}</button>
-                  <span class="price${a.belief === null ? " unpriced" : ""}">${pct(a.belief)}</span>
-                </span><span class="sub">inherited from ${esc(a.from)}</span></div>`
-              )
-              .join("")}</div>`
-          : ""
-      }
-      <div class="addline">
-        <select id="addAssumePick">${selectOptions(freeAssumptions, "add an assumption…")}</select>
-        <input class="pricetext" id="addAssumePrice" placeholder="price…" spellcheck="false" />
-        <button class="btn tiny" data-act="add-assumption" data-class="${esc(c.id)}">add</button>
-        <button class="btn ghost tiny" data-act="new-for-class" data-id="${esc(c.id)}">new assumption</button>
-      </div>
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>instances</h2><span class="n">${c.instances.length}</span></div>
-      ${instances}
-      <div class="addline">
-        <select id="addInstPick">${selectOptions(freeObjects, "file an object under it…")}</select>
-        <input class="pricetext" id="addInstPrice" placeholder="price…" spellcheck="false" />
-        <button class="btn tiny" data-act="add-instance" data-class="${esc(c.id)}">add</button>
-      </div>
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>classes of classes</h2><span class="n">${c.superclasses.length + c.subclasses.length}</span></div>
-      ${relations}
-      <div class="addline">
-        <select id="addSuperPick">${selectOptions(others, "make it a sub-class of…")}</select>
-        <input class="pricetext" id="addSuperPrice" placeholder="price…" spellcheck="false" />
-        <button class="btn tiny" data-act="add-super" data-class="${esc(c.id)}">add</button>
-      </div>
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>values</h2><span class="n">${c.values.length}</span></div>
-      ${
-        c.values.length
-          ? `<div class="kv">${c.values.map((v) => valueRow("object", v.object_id, v.object_name, v)).join("")}</div>`
-          : `<p class="note">No object has a number for this class yet.</p>`
-      }
-    </div>`;
-}
-
-/* ---------- assumption ---------- */
-
-function renderAssumption(a) {
-  const holders = a.classes.length
-    ? `<div class="chips">${a.classes
-        .map(
-          (c) => `<div class="chip"><span class="topline">
-            <button class="nm" data-act="open" data-kind="class" data-id="${esc(c.id)}">${esc(c.name)}</button>
-            ${priceControl("assumptionmatching", c.matching_id, c.belief)}
-            <button class="x" data-act="unlink-assumption" data-id="${esc(c.matching_id)}" title="remove">×</button>
-          </span>${bar(c.belief, false)}<span class="sub">requires it</span></div>`
-        )
-        .join("")}</div>`
-    : `<p class="note">No class lists it, so no claim rests on it.</p>`;
-
-  const touched = a.objects.length
-    ? `<div class="chips">${a.objects
-        .map(
-          (o) => `<div class="chip plain"><span class="topline">
-          <button class="nm" data-act="open" data-kind="object" data-id="${esc(o.id)}">${esc(o.name)}</button>
-        </span><span class="sub">via ${esc(o.via.join(", "))}</span></div>`
-        )
-        .join("")}</div>`
-    : `<p class="note">No object inherits it, because nothing is filed under the classes above.</p>`;
-
-  return `${headHTML("assumption", a)}
-    ${definitionHTML("assumption", a)}
-    ${warnPills("assumption", a)}
-
-    <div class="sect">
-      <div class="sect-head"><h2>required by</h2><span class="n">${a.classes.length}</span></div>
-      ${holders}
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>asserted of</h2><span class="n">${a.objects.length}</span></div>
-      ${touched}
-    </div>`;
-}
-
-/* ---------- the book ---------- */
-
-function renderMarkets() {
-  const books = claims();
-  const priced = books.filter((c) => c.belief !== null).sort((a, b) => b.belief - a.belief);
-  const unpriced = books.filter((c) => c.belief === null);
-  const buckets = [0, 0.2, 0.4, 0.6, 0.8, 1.0001];
-  const counts = buckets.slice(0, -1).map((low, i) => priced.filter((c) => c.belief >= low && c.belief < buckets[i + 1]).length);
-  const gaps = books
-    .filter((c) => c.gap !== null && c.gap >= gapWarn())
-    .sort((a, b) => b.gap - a.gap);
-
-  const dist = counts
-    .map((n, i) => {
-      const width = priced.length ? Math.round((n / priced.length) * 100) : 0;
-      return `<div class="board"><div class="b" style="cursor:default;grid-template-columns:60px 1fr 40px">
-        <span class="num muted">${Math.round(buckets[i] * 100)}–${Math.round(buckets[i + 1] * 100)}%</span>
-        <span><span class="bar"><i style="width:${width}%"></i></span></span>
-        <span class="num">${n}</span>
-      </div></div>`;
-    })
-    .join("");
-
-  const boardRow = (c) => {
-    /* A gap is belief the claim does not pay for, so only a positive one is news:
-       a claim below its own criterion is just consistent. */
-    const above = c.gap !== null && c.gap !== undefined && c.gap > 0;
-    return `<div class="b" data-act="jump" data-ref='${esc(JSON.stringify(c.href))}'>
-      <span class="cl">${esc(c.claim)}</span>
-      <span class="num${c.belief === null ? " unpriced" : ""}">${pct(c.belief)}</span>
-      <span class="num muted">${pct(c.support)}</span>
-      <span class="num${above && c.gap >= gapWarn() ? " warn" : " muted"}">${above ? `+${pct(c.gap)}` : "—"}</span>
-    </div>`;
-  };
-
-  const head = `<div class="h"><span>claim</span><span class="num">price</span><span class="num">rests on</span><span class="num">gap</span></div>`;
-
-  const questions = S.data.markets.length
-    ? `<div class="kv">${S.data.markets
-        .map(
-          (m) => `<div class="r" style="grid-template-columns:minmax(0,1fr) auto auto">
-        <span class="k" style="cursor:default">${esc(m.question || "(no question)")}${
-            m.binds ? `<span class="sub" style="color:var(--faint)"> · binds ${esc(m.binds)}</span>` : ""
-          }</span>
-        <span class="cell">${priceControl("market", m.id, m.belief)}</span>
-        <button class="x" data-act="delete-market" data-id="${esc(m.id)}" title="remove">×</button>
-      </div>`
-        )
-        .join("")}</div>`
-    : `<p class="note">No question markets yet. Everything above is a price on a row; a question market is for a
-       claim the tables do not have a column for.</p>`;
-
-  const median = priced.length ? priced[Math.floor(priced.length / 2)].belief : null;
-
-  return `<div class="crumb">markets</div>
-    <div class="head"><div class="grow"><h1>The book</h1></div>
-      <div class="head-actions">
-        <button class="btn tiny" data-act="new" data-kind="market">＋ question</button>
-      </div>
-    </div>
-    <div class="definition">Every relation is a market: <b>${esc("NS is country")}</b> is not a fact but a price, and so is
-      <b>${esc("being a scammer requires deliberately deceiving people")}</b>. ${books.length} claims, ${
-    priced.length
-  } of them traded. A claim cannot be worth more than what it rests on, so the gap column is the belief it does not pay
-      for.</div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>the board</h2><span class="n">${priced.length} priced</span>
-        <span class="spacer"></span><span class="n">median ${pct(median)}</span></div>
-      ${
-        priced.length
-          ? `<div class="board">${head}${priced.slice(0, 40).map(boardRow).join("")}</div>
-             ${priced.length > 40 ? `<p class="note">showing the top 40 of ${priced.length}.</p>` : ""}`
-          : `<p class="note">Nothing has a price yet. Open an object and give one of its classes a number.</p>`
-      }
-    </div>
-
-    ${
-      gaps.length
-        ? `<div class="sect">
-        <div class="sect-head"><h2>claiming more than it rests on</h2><span class="n">${gaps.length}</span></div>
-        <div class="board">${head}${gaps.slice(0, 12).map(boardRow).join("")}</div>
-      </div>`
-        : ""
-    }
-
-    <div class="sect">
-      <div class="sect-head"><h2>distribution</h2><span class="n">${priced.length} priced claims</span></div>
-      <div style="display:grid;gap:6px">${dist}</div>
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>unpriced</h2><span class="n">${unpriced.length}</span></div>
-      ${
-        unpriced.length
-          ? `<div class="board">${head}${unpriced.slice(0, 20).map(boardRow).join("")}</div>`
-          : `<p class="note">Every claim has a price. That is unusual and worth questioning.</p>`
-      }
-    </div>
-
-    <div class="sect">
-      <div class="sect-head"><h2>questions</h2><span class="n">${S.data.markets.length}</span></div>
-      ${questions}
-      <div class="addline">
-        <input id="mktQuestion" placeholder="a question worth pricing…" style="flex:1;min-width:240px" spellcheck="false" />
-        <input id="mktBinds" placeholder="binds to… (optional)" spellcheck="false" />
-        <input class="pricetext" id="mktPrice" placeholder="price…" spellcheck="false" />
-        <button class="btn tiny" data-act="add-market">add</button>
-      </div>
-    </div>`;
-}
-
-/* ---------- gaps ---------- */
-
-function renderGaps() {
-  const groups = [
-    ["warn", "gaps"],
-    ["note", "notes"],
-  ];
-  const body = groups
-    .map(([level, label]) => {
-      const items = S.data.issues.filter((i) => i.level === level);
-      if (!items.length) return "";
-      return `<div class="sect">
-        <div class="sect-head"><h2>${label}</h2><span class="n">${items.length}</span></div>
-        ${items
-          .map(
-            (i) => `<div class="issue ${level}" data-act="jump" data-ref='${esc(JSON.stringify(i.ref || null))}'>
-            <span class="ttl">${esc(i.title)}</span>
-            <span class="det">${esc(i.detail)}</span>
-          </div>`
-          )
-          .join("")}
+  $("#list").innerHTML = list
+    .map((r) => {
+      const selected = S.sel && S.sel.id === r.id ? ' aria-selected="true"' : "";
+      const title =
+        r.html ||
+        `<span class="nm">${esc(r.title)}</span>${r.tag ? `<span class="kind">${esc(r.tag)}</span>` : ""}`;
+      return `<div class="row${r.warn || r.level === "warn" ? " warn" : ""}" role="option"${selected} data-act="open-row" data-id="${esc(r.id)}">
+        <span class="t">${title}</span>
+        <span class="m">${esc(r.meta)}</span>
       </div>`;
     })
     .join("");
-
-  const warn = S.data.issues.filter((i) => i.level === "warn").length;
-  return `<div class="crumb">gaps</div>
-    <div class="head"><div class="grow"><h1>What cannot be checked yet</h1></div></div>
-    <div class="definition">A class is a definition plus the assumptions that must hold, priced by its weakest. Where a
-      price is missing, or a claim sits above what it rests on, the belief is not paid for — so those places are
-      computed here rather than trusted to be absent.</div>
-    ${body || `<div class="empty">nothing to flag</div>`}
-    <p class="note" style="margin-top:20px">${warn} gap${warn === 1 ? "" : "s"}, ${S.data.issues.length - warn} note${
-      S.data.issues.length - warn === 1 ? "" : "s"
-    }.</p>`;
 }
 
-/* ---------- render ---------- */
+/* ---------- detail ---------- */
+
+function section(head, count, body, aside = "") {
+  return `<div class="sect">
+    <div class="sect-head"><h2>${esc(head)}</h2><span class="n">${count}</span><span class="spacer"></span>${aside}</div>
+    ${body}
+  </div>`;
+}
+
+function overviewHTML() {
+  const c = S.data.counts;
+  const warns = S.data.issues.filter((i) => i.level === "warn").length;
+  const hole = statements().flatMap((s) => s.args).find((a) => a.kind === "gone");
+  const rv = (S.data.role_verbs || ["relation_args"])[0];
+  return `
+  <div class="crumb">knowledge router</div>
+  <h1>${c.statements} statements, ${c.things} things, one table</h1>
+  <p class="definition">There are only entities. A row is either a thing - a name and a definition - or a statement: a verb and the hash of its arguments. Never both, never neither, and the CHECK on the table says so. So a statement is a thing too, with its own id, and another statement can take it as an argument.</p>
+  ${section(
+    "read this as",
+    6,
+    `<div class="legend-list">
+      <div><span class="verb">is</span><span class="paren">(</span><span class="kw">predicate</span><span class="colon">: </span><span class="ent">Sweden</span><span class="comma">, </span><span class="kw off">#2</span><span class="colon">: </span><span class="ent">country</span><span class="paren">)</span> — a statement read as a function. The names come from the file, not from this page.</div>
+      <div>A verb's arguments are named by a <span class="verb">${esc(rv)}</span> statement: <span class="verb">${esc(rv)}</span><span class="paren">(</span><span class="ent">has_attribute</span><span class="comma">, </span><span class="ent">Entity</span><span class="comma">, </span><span class="ent">attribute</span><span class="paren">)</span> declares the two arguments of <span class="ent">has_attribute</span>. One statement's argument can be named on its own: <span class="verb">${esc(rv)}</span><span class="paren">(</span>statement<span class="comma">, </span><span class="ent">role</span><span class="comma">, </span><span class="ent">value</span><span class="paren">)</span>. Nothing enforces either.</div>
+      <div><span class="kw off">#2</span> — an argument the declaration does not name, because there is none or it is shorter than the statement.</div>
+      <div><span class="warn-text">a name the statement cannot hold</span> — a binding such as <span class="kw">object</span><span class="colon">: </span><span class="ent">attribute</span> where nothing in the statement is <span class="ent">attribute</span>. That is a false expression, not a name.</div>
+      ${hole ? `<div><span class="gone">?${esc(hole.id.slice(-6))}</span> — an argument that names an id the entity table does not have.</div>` : ""}
+      <div><span class="pill">${warns}</span> warning${warns === 1 ? " is a statement" : "s are statements"} the file cannot back up — the gaps tab lists them.</div>
+    </div>`
+  )}`;
+}
+
+function thingsHTML() {
+  const verbs = things()
+    .filter((e) => e.verbs)
+    .sort((a, b) => b.verbs - a.verbs);
+  const chips = verbs
+    .map((e) => {
+      const sig = (S.data.signatures || {})[e.id];
+      const misfits = sig ? statementsOf(e.id).filter(misfit).length : 0;
+      return `<div class="chip${misfits ? " gap-warn" : ""}"><div class="topline">${link(e.id, e.name, "nm")}${
+        sig ? `<span class="sig">(${esc(sig.roles.join(", "))})</span>` : `<span class="sig off">(#1, #2, …)</span>`
+      }</div>
+        <div class="sub${misfits ? " warn" : ""}">${e.verbs} statement${e.verbs === 1 ? "" : "s"}${
+          misfits ? ` · ${misfits} do not fit` : ""
+        }</div></div>`;
+    })
+    .join("");
+  return `
+  <div class="crumb">things</div>
+  <h1>${S.data.counts.things} things</h1>
+  <p class="definition">A thing is a name and a definition, and nothing else is stored about it - no type, no parent, no members. What a thing is comes from the statements that name it: <span class="ent">country</span> is a class only because something says
+    <span class="verb">is</span><span class="paren">(</span><span class="ent">country</span><span class="comma">, </span><span class="ent">class</span><span class="paren">)</span>, and a thing is a verb only because statements use it as one. The ${S.data.counts.statements} statements are rows in this same table, listed under their own tab because they are read as sentences.</p>
+  ${section(
+    "used as a verb",
+    verbs.length,
+    verbs.length ? `<div class="chips">${chips}</div>` : `<div class="sect note">Nothing is used as a verb yet.</div>`,
+    `<span class="hint">a name in brackets is what the file declares the verb's arguments to be</span>`
+  )}`;
+}
+
+function statementHTML(s) {
+  const verb = s.verb_kind === "thing" ? thingById(s.verb_id) : null;
+  const named = statementsWith(s.id);
+  const sig = sigOf(s);
+  const slots = s.args
+    .map(
+      (a, i) => `<div class="slot"><span class="pos">${i + 1}</span><span class="arg">${argHTML(a)}</span></div>`
+    )
+    .join("");
+  return `
+  <div class="crumb">statement · an entity</div>
+  <div class="head">
+    <div class="grow">
+      <h1 class="long">${callHTML(s)}</h1>
+      <p class="aswritten">as written: ${plainHTML(s)}</p>
+    </div>
+    <div class="head-actions">
+      <button class="btn danger" data-act="del-statement" data-id="${s.id}">delete</button>
+    </div>
+  </div>
+  ${section(
+    "signature",
+    s.bindings.length + (sig ? sig.roles.length : 0),
+    [
+      sig
+        ? `<p class="note">${esc(s.verb)} is declared to take <b>${esc(sig.roles.join(", "))}</b> by
+            <a href="#/statement/${sig.from}">${esc(sig.from_label)}</a>.${
+              misfit(s)
+                ? `<br><span class="warn-text">This statement has ${s.args.length} argument${s.args.length === 1 ? "" : "s"}, so it cannot be read as that function.</span>`
+                : ""
+            }</p>`
+        : `<p class="note">Nothing declares what <b>${esc(s.verb)}</b>'s arguments are called, so they read
+            <span class="kw off">#1</span>, <span class="kw off">#2</span>. A statement
+            ${(S.data.role_verbs || []).slice(0, 1).map((v) => `<span class="verb">${esc(v)}</span>`).join("")}
+            <span class="paren">(</span><span class="ent">${esc(s.verb)}</span><span class="comma">, </span><span class="ent">name</span><span class="paren">)</span>
+            would declare them.</p>`,
+      ...s.bindings.map(
+        (b) =>
+          `<p class="note">Its <span class="kw">${esc(b.role)}</span> is <b>${esc(b.value)}</b>, by
+            <a href="#/statement/${b.from}">${esc(b.from_label)}</a>.${
+              b.fits ? "" : `<br><span class="warn-text">${esc(b.value)} is not one of this statement's arguments.</span>`
+            }</p>`
+      ),
+    ].join("")
+  )}
+  ${section(
+    "verb",
+    1,
+    verb
+      ? `<div class="chips"><div class="chip"><div class="topline">${link(verb.id, verb.name, "nm")}</div><div class="sub">${esc(verb.definition)}</div></div></div>`
+      : s.verb_kind === "statement"
+        ? `<div class="sect note">The verb is itself a statement: ${plainHTML(statementById(s.verb_id) || { verb: s.verb, verb_kind: "gone", args: [] })}</div>`
+        : `<div class="sect note">The verb row is gone. The statement still points at its id.</div>`
+  )}
+  ${section(
+    "arguments",
+    s.args.length,
+    s.args.length
+      ? `<div class="slots big">${slots}</div>`
+      : `<div class="sect note">No arguments: this asserts nothing.</div>`,
+    `<span class="hint">a set — the order is how they were written, not what they mean</span>`
+  )}
+  ${section(
+    "identity",
+    1,
+    `<p class="note">sha256 of the verb id and the sorted argument ids. Two statements with the same verb and the same arguments have this same hash, so there is only ever one row:
+      <br><span class="hash">${esc(s.hash)}</span>
+      <br>This row is also an entity, with id <span class="hash">${esc(s.id)}</span>. Another statement can take it as an argument — that is how one claim becomes something the file can talk about.</p>`
+  )}
+  ${section("named by", named.length, named.length ? `<div class="stmts">${named.map(stmtCard).join("")}</div>` : `<div class="sect note">No statement takes this one as an argument.</div>`)}`;
+}
+
+function thingHTML(e) {
+  const asVerb = statementsOf(e.id);
+  const asArg = statementsWith(e.id);
+  const card = (list, empty) =>
+    list.length ? `<div class="stmts">${list.map(stmtCard).join("")}</div>` : `<div class="sect note">${esc(empty)}</div>`;
+
+  return `
+  <div class="crumb">thing</div>
+  <div class="head">
+    <div class="grow"><h1>${esc(e.name)}</h1></div>
+    <div class="head-actions">
+      <button class="btn danger" data-act="del-thing" data-id="${e.id}">delete</button>
+    </div>
+  </div>
+  <p class="definition${e.definition ? "" : " missing"}">${esc(e.definition || "no definition written")}</p>
+
+  ${section(
+    "name and definition",
+    2,
+    `<div class="fieldline"><input id="nameInput" value="${esc(e.name)}" spellcheck="false" />
+       <button class="btn" data-act="save-thing" data-id="${e.id}">save</button></div>
+     <div class="def-edit"><textarea id="defInput" rows="2" spellcheck="false">${esc(e.definition)}</textarea></div>
+     <p class="note">The definition is what the file refuses to duplicate; the name is only a handle, so two things may share one.</p>`
+  )}
+  ${signatureSection(e, asVerb)}
+  ${section("used as a verb", asVerb.length, card(asVerb, "Nothing uses it as a verb."))}
+  ${section("named as an argument", asArg.length, card(asArg, "No statement names it."))}`;
+}
+
+/** What this verb's arguments are called, if the file says - and who disagrees. */
+function signatureSection(e, asVerb) {
+  if (!asVerb.length) return "";
+  const sig = (S.data.signatures || {})[e.id];
+  const rv = (S.data.role_verbs || ["relation_args"])[0];
+  if (!sig) {
+    return section(
+      "arguments",
+      0,
+      `<p class="note">No statement declares what this verb's arguments are called, so they read
+        <span class="kw off">#1</span>, <span class="kw off">#2</span>. A statement
+        <span class="verb">${esc(rv)}</span><span class="paren">(</span><span class="ent">${esc(e.name)}</span><span class="comma">, </span><span class="ent">name</span><span class="paren">)</span> would declare them.</p>`
+    );
+  }
+  const misfits = asVerb.filter(misfit);
+  const roles = sig.roles.length ? sig.roles.join(", ") : "nothing";
+  return section(
+    "arguments",
+    sig.roles.length,
+    `<div class="chips">${sig.roles
+      .map((role) => `<div class="chip plain"><div class="topline"><span class="kw">${esc(role)}</span></div></div>`)
+      .join("")}</div>
+     <p class="note">Declared as <b>${esc(roles)}</b> by <a href="#/statement/${sig.from}">${esc(sig.from_label)}</a>.
+     ${misfits.length
+       ? `<br><span class="warn-text">${misfits.length} of its ${asVerb.length} statements do not have ${sig.roles.length} argument${sig.roles.length === 1 ? "" : "s"}.</span>`
+       : `<br>Every statement of it fits.`}</p>`
+  );
+}
+
+function gapsHTML() {
+  const warn = S.data.issues.filter((i) => i.level === "warn");
+  const note = S.data.issues.filter((i) => i.level === "note");
+  const list = (issues) =>
+    issues
+      .map((i) => `<div class="issue ${i.level === "warn" ? "warn" : ""}" data-act="open-issue" data-id="${S.data.issues.indexOf(i)}">
+        <span class="ttl">${esc(i.title)}</span><span class="det">${esc(i.detail)}</span></div>`)
+      .join("");
+  return `
+  <div class="crumb">gaps</div>
+  <h1>${warn.length} warnings, ${note.length} notes</h1>
+  <p class="definition">What the file cannot say yet. A warning is something the statements do not back up; a note is something worth knowing before trusting a sentence.</p>
+  ${section("warnings", warn.length, list(warn) || `<div class="sect note">none</div>`)}
+  ${section("notes", note.length, list(note) || `<div class="sect note">none</div>`)}`;
+}
+
+function issueHTML(index) {
+  const issue = S.data.issues[index];
+  if (!issue) return overviewHTML();
+  const ref = issue.ref ? (issue.ref.kind === "thing" ? `#/thing/${issue.ref.id}` : `#/statement/${issue.ref.id}`) : null;
+  return `
+  <div class="crumb">gap · ${esc(issue.level)}</div>
+  <h1>${esc(issue.title)}</h1>
+  <p class="definition">${esc(issue.detail)}</p>
+  ${ref ? `<div class="addline"><a class="btn" href="${ref}">open it</a></div>` : ""}`;
+}
+
+function detailHTML() {
+  if (S.sel?.kind === "statement") {
+    const s = statementById(S.sel.id);
+    if (s) return statementHTML(s);
+  }
+  if (S.sel?.kind === "thing") {
+    const e = thingById(S.sel.id);
+    if (e) return thingHTML(e);
+  }
+  if (S.sel?.kind === "issue") return issueHTML(Number(S.sel.id));
+  if (S.view === "gaps") return gapsHTML();
+  if (S.view === "things") return thingsHTML();
+  return overviewHTML();
+}
+
+/* ---------- one render ---------- */
 
 function render() {
   renderChrome();
   renderList();
-
-  let html;
-  if (S.view === "markets") {
-    html = renderMarkets();
-  } else if (S.view === "gaps") {
-    html = renderGaps();
-  } else if (S.sel) {
-    const item = byId(S.sel.kind, S.sel.id);
-    if (!item) html = `<div class="empty">that row is gone.</div>`;
-    else if (S.sel.kind === "object") html = renderObject(item);
-    else if (S.sel.kind === "class") html = renderClass(item);
-    else html = renderAssumption(item);
-  } else {
-    html = emptyView();
-  }
-  $("#detail").innerHTML = html;
-
-  const nameInput = $("#editName");
-  if (nameInput) {
-    nameInput.focus();
-    nameInput.select();
-  }
-  const defInput = $("#editDef");
-  if (defInput) {
-    defInput.focus();
-    defInput.setSelectionRange(defInput.value.length, defInput.value.length);
-  }
-  const priceInput = $("#priceInput");
-  if (priceInput) {
-    priceInput.focus();
-    priceInput.select();
-  }
-  const valueInput = $("#valueInput");
-  if (valueInput) {
-    valueInput.focus();
-    valueInput.select();
-  }
+  $("#detail").innerHTML = detailHTML();
+  $("#detail").scrollTop = 0;
 }
 
-function emptyView() {
-  const rows = listRows();
-  if (rows.length) {
-    return `<div class="crumb">${S.view}</div>
-      <div class="head"><div class="grow"><h1>${esc(rows[0].name)}</h1></div></div>
-      <p class="note">Pick something on the left. <span class="dim">j / k moves, / filters.</span></p>`;
-  }
-  return `<div class="crumb">${S.view}</div>
-    <div class="head"><div class="grow"><h1>Nothing here yet</h1></div></div>
-    <p class="note">The database is empty at this view.
-      <button class="btn tiny" data-act="new" data-kind="${esc(VIEW_KIND[S.view] || "object")}">create the first one</button>
-    </p>`;
-}
-
-/* ---------- dialog ---------- */
-
-const DIALOG = {
-  object: {
-    note: "An object is a thing: NS, Sweden, FC Barcelona. It means what its definition says.",
-    name: "name",
-    def: "definition",
-  },
-  class: {
-    note: "A class is a property something can have: country, gdp, scammer. Its assumptions are the test, and each is priced.",
-    name: "name",
-    def: "definition",
-  },
-  assumption: {
-    note: "An assumption is a sentence a class requires: deliberately deceives people.",
-    name: "name",
-    def: "definition",
-  },
-  market: {
-    note: "A question market: a claim the tables have no column for, priced on its own.",
-    name: "question",
-    def: "",
-  },
-};
-
-function openDialog(kind, returnTo = "") {
-  const k = DIALOG[kind] ? kind : "object";
-  const spec = DIALOG[k];
-  $("#newKind").textContent = k;
-  $("#newNameLabel").textContent = spec.name;
-  $("#newDefLabel").textContent = spec.def || "notes";
-  $("#newName").value = "";
-  $("#newDef").value = "";
-  $("#newBinds").value = "";
-  $("#newPrice").value = "";
-  $("#newDef").parentElement.hidden = !spec.def;
-  $("#newBindsField").hidden = k !== "market";
-  // a price belongs to a market, or to the link that "new assumption" will make
-  $("#newPrice").parentElement.hidden = !(k === "market" || returnTo);
-  $("#newNote").textContent = spec.note;
-  $("#newForm").dataset.kind = k;
-  $("#newForm").dataset.returnTo = returnTo;
-  $("#newDialog").showModal();
-  $("#newName").focus();
-}
-
-async function createFromDialog() {
-  const form = $("#newForm");
-  const kind = form.dataset.kind || "object";
-  const returnTo = form.dataset.returnTo || "";
-  const name = $("#newName").value.trim();
-  const definition = $("#newDef").value.trim();
-  const price = $("#newPrice").value.trim();
-  if (!name) return;
-  form.dataset.returnTo = "";
-
-  let payload;
-  if (kind === "market") {
-    payload = await mutate("market.create", { question: name, binds: $("#newBinds").value.trim(), belief: price });
-    $("#newDialog").close();
-    toast("question added");
-    return render();
-  }
-
-  payload = await mutate(`${kind}.create`, { name, definition });
-  const made = payload[kind === "class" ? "classes" : kind + "s"].find((x) => x.name.toLowerCase() === name.toLowerCase());
-
-  if (made && kind === "assumption" && returnTo) {
-    await mutate("assumption.link", { class_id: returnTo, assumption_id: made.id, belief: price });
-    $("#newDialog").close();
-    select("class", returnTo);
-    toast("assumption created and attached");
-    return;
-  }
-  $("#newDialog").close();
-  if (made) select(kind, made.id);
-  toast(`${kind} created`);
-}
-
-/* ---------- toast ---------- */
+/* ---------- writing ---------- */
 
 function toast(message, bad = false) {
   const el = $("#toast");
   el.textContent = message;
   el.classList.toggle("bad", bad);
   el.classList.add("show");
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => el.classList.remove("show"), bad ? 4600 : 1900);
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-/* ---------- actions ---------- */
-
-const actions = {
-  pick: (el) => {
-    if (S.view === "markets") return jump(el.dataset.ref ? JSON.parse(el.dataset.ref) : null);
-    if (S.view === "gaps") return jump(el.dataset.ref ? JSON.parse(el.dataset.ref) : null);
-    select(el.dataset.kind, el.dataset.id);
-  },
-  jump: (el) => jump(el.dataset.ref ? JSON.parse(el.dataset.ref) : null),
-  open: (el) => select(el.dataset.kind, el.dataset.id),
-  new: (el) => openDialog(el.dataset.kind || VIEW_KIND[S.view]),
-  "new-for-class": (el) => openDialog("assumption", el.dataset.id),
-
-  "edit-name": (el) => {
-    S.edit = { field: "name", kind: el.dataset.kind, id: el.dataset.id };
-    render();
-  },
-  "save-name": async (el) => {
-    const kind = el.dataset.kind;
-    const item = byId(kind, el.dataset.id);
-    const name = $("#editName").value.trim();
-    if (!name) throw new Error("a name is required");
-    await mutate(`${kind}.update`, { id: item.id, name, definition: item.definition });
-    render();
-    toast("renamed");
-  },
-  "cancel-edit": () => {
-    S.edit = null;
-    render();
-  },
-  "edit-def": (el) => {
-    S.edit = { field: "definition", kind: el.dataset.kind, id: el.dataset.id };
-    render();
-  },
-  "save-def": async (el) => {
-    const kind = el.dataset.kind;
-    const item = byId(kind, el.dataset.id);
-    await mutate(`${kind}.update`, { id: item.id, name: item.name, definition: $("#editDef").value.trim() });
-    render();
-    toast("definition saved");
-  },
-  delete: async (el) => {
-    const kind = el.dataset.kind;
-    const item = byId(kind, el.dataset.id);
-    const warn = kind === "class" ? " (its edges, requirements and values go too)" : "";
-    if (!confirm(`delete ${kind} “${item.name}”${warn}?`)) return;
-    await mutate(`${kind}.delete`, { id: item.id });
-    S.sel = null;
-    location.hash = `#/${S.view}`;
-    render();
-    toast(`${kind} deleted`);
-  },
-
-  // prices
-  "edit-price": (el) => {
-    S.editPrice = { table: el.dataset.table, id: el.dataset.id };
-    render();
-  },
-
-  // object <-> class
-  "add-class": async (el) => {
-    const bId = $("#addClassPick").value;
-    if (!bId) return toast("pick a class first", true);
-    await mutate("is.add", {
-      a_id: el.dataset.object,
-      a_kind: "object",
-      b_id: bId,
-      belief: $("#addClassPrice").value.trim(),
-    });
-    render();
-  },
-  "unlink-edge": async (el) => {
-    await mutate("is.remove", { id: el.dataset.id });
-    render();
-  },
-  "add-instance": async (el) => {
-    const aId = $("#addInstPick").value;
-    if (!aId) return toast("pick an object first", true);
-    await mutate("is.add", { a_id: aId, a_kind: "object", b_id: el.dataset.class, belief: $("#addInstPrice").value.trim() });
-    render();
-  },
-  "add-super": async (el) => {
-    const bId = $("#addSuperPick").value;
-    if (!bId) return toast("pick a class first", true);
-    await mutate("is.add", { a_id: el.dataset.class, a_kind: "class", b_id: bId, belief: $("#addSuperPrice").value.trim() });
-    render();
-  },
-
-  // classes <-> assumptions
-  "add-assumption": async (el) => {
-    const aId = $("#addAssumePick").value;
-    if (!aId) return toast("pick an assumption first", true);
-    await mutate("assumption.link", {
-      class_id: el.dataset.class,
-      assumption_id: aId,
-      belief: $("#addAssumePrice").value.trim(),
-    });
-    render();
-  },
-  "unlink-assumption": async (el) => {
-    await mutate("assumption.unlink", { id: el.dataset.id });
-    render();
-  },
-
-  // values
-  "add-value": async (el) => {
-    const classId = $("#addValueClass").value;
-    const raw = $("#addValueNum").value;
-    if (!classId) return toast("pick a class first", true);
-    if (raw === "") return toast("a number is required", true);
-    await mutate("value.set", {
-      class_id: classId,
-      object_id: el.dataset.object,
-      value: Number(raw),
-      belief: $("#addValuePrice").value.trim(),
-    });
-    render();
-    toast("value set");
-  },
-  "edit-value": (el) => {
-    S.editValue = el.dataset.id;
-    render();
-  },
-  "clear-value": async (el) => {
-    await mutate("value.clear", { id: el.dataset.id });
-    render();
-  },
-
-  // questions
-  "add-market": async () => {
-    const question = $("#mktQuestion").value.trim();
-    if (!question) return toast("a question is required", true);
-    await mutate("market.create", {
-      question,
-      binds: $("#mktBinds").value.trim(),
-      belief: $("#mktPrice").value.trim(),
-    });
-    render();
-    toast("question added");
-  },
-  "delete-market": async (el) => {
-    await mutate("market.delete", { id: el.dataset.id });
-    render();
-  },
-};
-
-function findValue(id) {
-  for (const o of objects()) for (const v of o.values) if (v.id === id) return v;
-  for (const c of classes()) for (const v of c.values) if (v.id === id) return v;
-  return null;
+function thingOptions(selected = "", withStatements = false) {
+  const byName = (a, b) => a.name.localeCompare(b.name);
+  const thingOptions = things()
+    .slice()
+    .sort((a, b) => (b.verbs > 0) - (a.verbs > 0) || byName(a, b))
+    .map((e) => `<option value="${e.id}"${e.id === selected ? " selected" : ""}>${esc(e.name)}${e.verbs ? " · verb" : ""}</option>`)
+    .join("");
+  if (!withStatements) return thingOptions;
+  // a statement is a row like any other, so it can be an argument too
+  const statementOptions = statements()
+    .map((s) => `<option value="${s.id}"${s.id === selected ? " selected" : ""}>${esc(s.label)}</option>`)
+    .join("");
+  return (
+    `<optgroup label="things">${thingOptions}</optgroup>` +
+    `<optgroup label="statements">${statementOptions}</optgroup>`
+  );
 }
 
-async function savePrice(table, id, raw) {
-  if (!S.editPrice || S.editPrice.id !== id) return;
-  S.editPrice = null;
-  await mutate("claim.price", { table, id, belief: raw.trim() });
-  render();
+function argRow() {
+  const row = document.createElement("div");
+  row.className = "argrow";
+  row.innerHTML = `<select class="arg">${thingOptions("", true)}</select><button type="button" class="btn ghost x" aria-label="remove">×</button>`;
+  row.querySelector(".x").addEventListener("click", () => row.remove());
+  return row;
 }
 
-async function saveValue(id, raw) {
-  if (S.editValue !== id) return; // already committed or cancelled
-  S.editValue = null;
-  const row = findValue(id);
-  if (!row) return render();
-  if (raw === "") return render();
-  const number = Number(raw);
-  if (!Number.isFinite(number)) {
-    toast("a value is a number", true);
-    return render();
-  }
-  if (Math.trunc(number) === row.value) return render();
-  await mutate("value.set", { class_id: row.class_id, object_id: row.object_id, value: Math.trunc(number) });
-  render();
+function openDialog(mode) {
+  const dialog = $("#newDialog");
+  S.dialog = mode;
+  $("#newKind").textContent = mode;
+  $("#newNote").textContent = "";
+  $("#newName").value = "";
+  $("#newDef").value = "";
+  $("#newType").innerHTML = thingOptions();
+  $("#newArgs").innerHTML = "";
+  $("#newArgs").appendChild(argRow());
+
+  const isStatement = mode === "statement";
+  $("#newNameField").hidden = isStatement;
+  $("#newDefField").hidden = isStatement;
+  $("#newTypeField").hidden = !isStatement;
+  $("#newArgsField").hidden = !isStatement;
+  $("#newOk").textContent = isStatement ? "write" : "create";
+  dialog.returnValue = "";
+  dialog.showModal();
+  (isStatement ? $("#newType") : $("#newName")).focus();
 }
 
-/* ---------- wiring ---------- */
-
-document.addEventListener("click", async (ev) => {
-  const el = ev.target.closest("[data-act]");
-  if (!el) return;
-  const fn = actions[el.dataset.act];
-  if (!fn) return;
-  ev.preventDefault();
+async function createFromDialog() {
+  const mode = S.dialog;
   try {
-    await fn(el);
+    if (mode === "statement") {
+      const verb = $("#newType").value;
+      const args = [...document.querySelectorAll("#newArgs .argrow .arg")].map((s) => s.value);
+      if (!verb) throw new Error("pick a verb");
+      if (!args.length) throw new Error("a statement needs at least one argument");
+      const want = [verb, ...args].sort().join("|");
+      await mutate("statement.create", { verb_id: verb, args });
+      const made = statements().find((s) => [s.verb_id, ...s.args.map((a) => a.id)].sort().join("|") === want);
+      if (made) go("statement", made.id);
+      toast("written");
+    } else {
+      const name = $("#newName").value.trim();
+      const definition = $("#newDef").value.trim();
+      if (!name) throw new Error("a name is required");
+      if (!definition) throw new Error("a definition is required - it is what identifies it");
+      await mutate("entity.create", { name, definition });
+      const made = things().find((e) => e.definition.trim().toLowerCase() === definition.toLowerCase());
+      if (made) go("thing", made.id);
+      toast("created");
+    }
+    render();
   } catch (err) {
-    toast(String(err.message || err), true);
+    $("#newNote").textContent = err.message;
+    // the form closes on submit; a refusal has to put it back so the message is visible
+    if (!$("#newDialog").open) $("#newDialog").showModal();
+  }
+}
+
+/* ---------- events ---------- */
+
+document.addEventListener("click", async (e) => {
+  const tab = e.target.closest(".tab");
+  if (tab) {
+    go(tab.dataset.view);
+    return;
+  }
+  if (e.target.closest("#newBtn")) {
+    openDialog(S.view === "statements" ? "statement" : "thing");
+    return;
+  }
+  if (e.target.closest("#modeBtn")) {
+    S.mode = S.mode === "call" ? "plain" : "call";
+    render();
+    return;
+  }
+  if (e.target.closest("#newArgAdd")) {
+    $("#newArgs").appendChild(argRow());
+    return;
+  }
+  const hit = e.target.closest("[data-act]");
+  if (!hit) return;
+  // a link inside a row is a destination of its own
+  if (e.target.closest("a") && hit.dataset.act !== "open-issue") return;
+
+  const { act, id } = hit.dataset;
+  try {
+    if (act === "open-row") {
+      if (S.view === "gaps") go("issue", id);
+      else go(S.view === "things" ? "thing" : "statement", id);
+    } else if (act === "open-statement") go("statement", id);
+    else if (act === "open-issue") go("issue", id);
+    else if (act === "save-thing") {
+      const entity = thingById(id);
+      await mutate("entity.update", {
+        id,
+        name: $("#nameInput").value,
+        definition: $("#defInput").value,
+      });
+      toast(`saved ${entity ? entity.name : ""}`.trim());
+      render();
+    } else if (act === "del-thing") {
+      const entity = thingById(id);
+      const used = statementsOf(id).length + statementsWith(id).length;
+      const sure = confirm(
+        `Delete ${entity.name}?\n\n${used} statement${used === 1 ? "" : "s"} name it, and they go too.`
+      );
+      if (!sure) return;
+      await mutate("entity.delete", { id });
+      go("things");
+      toast("deleted");
+    } else if (act === "del-statement") {
+      const s = statementById(id);
+      if (!confirm(`Delete ${s.label}?`)) return;
+      await mutate("statement.delete", { id });
+      go("statements");
+      toast("deleted");
+    }
+  } catch (err) {
+    toast(err.message, true);
   }
 });
 
-document.addEventListener("click", (ev) => {
-  const tab = ev.target.closest(".tab");
-  if (!tab) return;
-  S.view = tab.dataset.view;
-  S.sel = null;
-  location.hash = `#/${S.view}`;
-  render();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
+    e.preventDefault();
+    $("#q").focus();
+  }
+  if (e.key === "Enter" && document.activeElement.id === "q") {
+    const first = document.querySelector("#list .row");
+    if (first) {
+      S.filter = $("#q").value;
+      first.click();
+    }
+  }
 });
 
-$("#newBtn").addEventListener("click", () => openDialog(VIEW_KIND[S.view] || "object"));
-$("#newForm").addEventListener("submit", (ev) => {
-  ev.preventDefault();
-  createFromDialog().catch((err) => toast(String(err.message || err), true));
-});
-
-$("#q").addEventListener("input", (ev) => {
-  S.filter = ev.target.value;
+$("#q").addEventListener("input", (e) => {
+  S.filter = e.target.value;
   renderList();
 });
 
-/* enter commits, esc cancels, focus loss commits - for both inline editors */
-document.addEventListener("keydown", (ev) => {
-  const el = document.activeElement;
-  if (el?.id === "priceInput") {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      savePrice(el.dataset.table, el.dataset.id, el.value).catch((e) => toast(e.message, true));
-    } else if (ev.key === "Escape") {
-      ev.preventDefault();
-      S.editPrice = null;
-      render();
-    }
-    return;
-  }
-  if (el?.id === "valueInput") {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      saveValue(el.dataset.id, el.value).catch((e) => toast(e.message, true));
-    } else if (ev.key === "Escape") {
-      ev.preventDefault();
-      S.editValue = null;
-      render();
-    }
-    return;
-  }
-  if (el?.id === "editName" && ev.key === "Enter") {
-    ev.preventDefault();
-    actions["save-name"]({ dataset: { kind: S.edit.kind, id: S.edit.id } }).catch((e) => toast(e.message, true));
-    return;
-  }
-  if (el?.id === "editDef" && ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
-    ev.preventDefault();
-    actions["save-def"]({ dataset: { kind: S.edit.kind, id: S.edit.id } }).catch((e) => toast(e.message, true));
-    return;
-  }
+$("#newDialog").addEventListener("close", (e) => {
+  if (e.target.returnValue === "ok") createFromDialog();
+  else $("#newNote").textContent = "";
 });
 
-document.addEventListener(
-  "focusout",
-  (ev) => {
-    const el = ev.target;
-    if (el?.id === "priceInput") savePrice(el.dataset.table, el.dataset.id, el.value).catch((e) => toast(e.message, true));
-    else if (el?.id === "valueInput") saveValue(el.dataset.id, el.value).catch((e) => toast(e.message, true));
-  },
-  true
-);
-
-document.addEventListener("keydown", (ev) => {
-  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "");
-  if (ev.key === "/" && !typing) {
-    ev.preventDefault();
-    $("#q").focus();
-    return;
-  }
-  if (ev.key === "Escape") {
-    if (typing) document.activeElement.blur();
-    if (S.filter) {
-      S.filter = "";
-      $("#q").value = "";
-      renderList();
-    }
-    if (S.edit) actions["cancel-edit"]();
-    return;
-  }
-  if (typing) return;
-
-  const rows = listRows();
-  if (["j", "k", "ArrowDown", "ArrowUp"].includes(ev.key) && rows.length) {
-    ev.preventDefault();
-    const down = ev.key === "j" || ev.key === "ArrowDown";
-    const at = rows.findIndex((r) => S.sel && r.id === S.sel.id);
-    const next = at === -1 ? 0 : Math.min(rows.length - 1, Math.max(0, at + (down ? 1 : -1)));
-    if (S.view === "markets" || S.view === "gaps") jump(rows[next].ref);
-    else select(rows[next].kind, rows[next].id);
+$("#newDialog").addEventListener("keydown", (e) => {
+  // enter means create, not cancel, and never inside the definition box
+  if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") {
+    e.preventDefault();
+    $("#newOk").click();
   }
 });
 
 window.addEventListener("hashchange", () => {
-  route();
+  parseHash();
   render();
 });
 
-function route() {
-  const bits = location.hash.replace(/^#\/?/, "").split("/");
-  if (VIEWS.includes(bits[0])) S.view = bits[0];
-  if (bits[1] && S.view !== "markets" && S.view !== "gaps") {
-    S.sel = { kind: VIEW_KIND[S.view], id: bits[1] };
-  } else {
-    S.sel = null;
-  }
-}
+/* ---------- start ---------- */
 
-load()
-  .then(() => {
-    route();
+(async function start() {
+  try {
+    await load();
+    parseHash();
     render();
-  })
-  .catch((err) => {
-    $("#detail").innerHTML = `<div class="empty">cannot read the database<br><span class="dim">${esc(err.message)}</span></div>`;
-  });
+  } catch (err) {
+    $("#detail").innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+  }
+})();

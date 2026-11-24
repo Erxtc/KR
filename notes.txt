@@ -5,3 +5,21 @@ For .chemical, it should be able to absorb default conditions, like temperature 
 
 Can be used by governments, if someone realizes a restaurant may not be as clean as a score suggests they can vote against it
 
+Chemical reaction (entity_Class) has:
+	Chemical1
+	Chemical2
+	Temperature
+
+Each voteable on, and also can be written as
+
+Chemical reaction has:
+	chemical1
+	chemical2
+	chemical1_temp
+	chemical2_temp
+
+So you can choose specific environments. We should also be able to say
+temperature -> chemical1_temp & chemical2_temp
+
+
+

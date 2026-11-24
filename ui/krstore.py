@@ -1,39 +1,73 @@
-"""The ``kr.sqlite`` schema, read and written with the standard library.
+"""The kr.sqlite schema, read and written with the standard library.
 
-The project's models live in ``db/schema.py`` (sqlmodel). This module speaks the
-same tables in plain SQL, on purpose: the UI can be pointed at a copy of the
-database with nothing installed - no sqlmodel, no dotenv, no ``.env``.
+The models live in ``db/schema.py`` (sqlmodel). This module speaks the same tables in
+plain SQL so the UI runs against a copy of the database with nothing installed.
 
-The idea the shape comes from: **every relation is a market**. ``NS is country``
-is not a fact, it is a claim with a price, and so is ``being a scammer requires
-deliberately deceiving people`` and so is ``NS.gdp = 1234``. Every row that can be
-believed therefore carries ``belief`` - a probability in [0, 1], or NULL when
-nobody has traded it yet. NULL is not 0.5: unpriced and half-believed are
-different states and the UI shows them differently.
+The schema is two tables and one idea: there are only entities, and a statement is one
+of them.
 
-From those prices one number is derived, per claim:
+    entity             either a thing - a name and a definition - or a statement:
+                       a verb and the hash of its arguments. Never both, never
+                       neither; the CHECK on the table says so.
+    relation_argument  one argument of one statement: which statement, which entity.
+                       The entity it points at may itself be a statement.
 
-    support = min(price of the claim, price of everything it rests on)
+So a statement is a thing you can name, quote and argue about: ``relation_argument``
+points at ``entity`` twice, and only the shape of the row says which side it is on.
+That is what makes a market possible at all - something has to be the thing being
+priced, and here it is a row like any other.
 
-``NS is a scammer`` at 0.9 rests on ``being a scammer requires deliberately
-deceiving people`` at 0.2, so it is supported at 0.2 and the gap (0.7) is the
-amount of belief the claim does not pay for. That gap is what makes the next
-failure findable instead of surprising.
+A statement is identified by its verb and the set of its arguments, hashed into
+``entity.arguments_hash`` by ``db/key.py`` - the same function ``main.py`` uses, so a
+statement written here is found there and the other way round. Ids, not names, so
+renaming anything never rewrites a statement. The arguments are a set: the order the
+rows happen to be in is how they are read back, never what they mean.
+
+There is no class table and no verb table. A class is a thing that statements call a
+class; a verb is a thing statements use as a verb. This module never decides what a
+thing *is* - it reports what the statements say and lets the reader see it.
+
+There is no price and no time column anywhere, so nothing here is priced or dated: a
+statement is all there is. Tables an older version left behind are never read, only
+reported.
 """
 
 from __future__ import annotations
 
 import sqlite3
+import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 SCHEMA = Path(__file__).resolve().parent.parent / "kr.sqlite"
 
-TABLES = ("object", "class", "assumption", "is_", "assumptionmatching", "value", "market")
+_ROOT = Path(__file__).resolve().parent.parent
+if str(_ROOT) not in sys.path:  # `python ui/serve.py` puts ui/ first, not the root
+    sys.path.insert(0, str(_ROOT))
 
-#: how much belief a claim may have above what it rests on before it is a gap
-GAP_WARN = 0.20
+from db.key import statement_key  # noqa: E402  (after sys.path so the UI stays runnable)
+
+CURRENT = ("entity", "relation_argument")
+
+#: the verbs whose statements name arguments, by convention. `relation_args(is, predicate)`
+#: says `is` takes an argument called `predicate`; `has(...)` is the older spelling.
+#: Nothing enforces it; the UI reads it and reports where it does not hold.
+ROLE_VERBS = ("relation_args", "has")
+
+LEGACY = {
+    "object": "objects",
+    "class": "classes",
+    "is_": "is-edges",
+    "entity_class": "entity classes",
+    "entity_class_membership": "memberships",
+    "relation_type": "relation types",
+    "relation_instance": "statements",
+    "assumption": "assumptions",
+    "assumptionmatching": "class assumptions",
+    "value": "values",
+    "market": "markets",
+}
 
 
 class StoreError(Exception):
@@ -41,7 +75,6 @@ class StoreError(Exception):
 
 
 def new_id() -> str:
-    """The same 32-hex uuid7 the models hand out, so ids stay one shape."""
     return uuid.uuid7().hex
 
 
@@ -60,520 +93,344 @@ def _clean(text: str | None) -> str:
     return (text or "").strip()
 
 
-def price_of(value) -> float | None:
-    """A stored belief as a probability, or None when the row has no price."""
-    if value is None:
-        return None
-    try:
-        p = float(value)
-    except (TypeError, ValueError):
-        return None
-    if p < 0.0 or p > 1.0:
-        return None
-    return p
+def _tail(row_id: str | None) -> str:
+    # uuid7 ids share a timestamp prefix, so the tail is the only part that distinguishes
+    return (row_id or "")[-6:]
 
 
-def _lowest(pairs: list[tuple[str, float]]) -> tuple[float, str] | None:
-    priced = [(label, p) for label, p in pairs if p is not None]
-    if not priced:
-        return None
-    label, p = min(priced, key=lambda pair: pair[1])
-    return p, label
+def _shape(row: dict) -> str:
+    """Which of the two shapes a row is. The CHECK is supposed to make one of them true."""
+    if row["name"] is not None and row["relation_type_id"] is not None:
+        return "both"
+    if row["name"] is not None:
+        return "thing"
+    if row["relation_type_id"] is not None:
+        return "statement"
+    return "neither"
 
 
 # -- reading ---------------------------------------------------------------
-def _closure(edges: dict[str, set[str]], roots: list[str]) -> tuple[dict[str, str], set[str]]:
-    """Everything reachable from ``roots`` and, for each hit, the root it came by."""
-    came_by: dict[str, str] = {}
-    seen: set[str] = set()
-    queue = [(root, root) for root in roots]
-    for node, root in queue:
-        if node in seen:
-            continue
-        seen.add(node)
-        came_by[node] = root
-        for nxt in sorted(edges.get(node, ())):
-            if nxt not in seen:
-                queue.append((nxt, root))
-    return came_by, seen
-
-
 def state(path: Path | str = SCHEMA) -> dict:
-    """Everything in the database, priced and joined the way the pages need it."""
+    """Every row, split by shape, and what the statements add up to."""
     path = Path(path)
     con = connect(path)
     try:
-        objects = [dict(r) for r in con.execute('select * from "object"')]
-        classes = [dict(r) for r in con.execute('select * from "class"')]
-        assumptions = [dict(r) for r in con.execute('select * from "assumption"')]
-        is_ = [dict(r) for r in con.execute('select * from "is_"')]
-        matching = [dict(r) for r in con.execute('select * from "assumptionmatching"')]
-        values = [dict(r) for r in con.execute('select * from "value"')]
-        markets = [dict(r) for r in con.execute('select * from "market"')]
+        tables = {
+            row[0]
+            for row in con.execute("select name from sqlite_master where type = 'table'")
+        }
+        rows = [dict(r) for r in con.execute('select * from "entity" order by id')]
+        # rowid is the order the arguments were written in: display order, nothing more
+        arguments = [
+            dict(r)
+            for r in con.execute('select rowid as written, * from "relation_argument" order by rowid')
+        ]
+        unique_hash = _has_unique_hash(con)
     finally:
         con.close()
 
-    obj_by = {o["id"]: o for o in objects}
-    cls_by = {c["id"]: c for c in classes}
-    asm_by = {a["id"]: a for a in assumptions}
+    by_id = {r["id"]: r for r in rows}
+    things = [r for r in rows if _shape(r) == "thing"]
+    statements = [r for r in rows if _shape(r) == "statement"]
+    odd = [r for r in rows if _shape(r) in ("both", "neither")]
 
-    # object -> [(class, edge)]
-    obj_classes: dict[str, list[dict]] = {}
-    class_edges: dict[str, set[str]] = {}
-    class_edge_rows: dict[tuple[str, str], dict] = {}
-    for edge in is_:
-        a, b = edge["a_id"], edge["b_id"]
-        if edge["a_kind"] == "object":
-            obj_classes.setdefault(a, []).append(edge)
-        else:
-            class_edges.setdefault(a, set()).add(b)
-            class_edge_rows[(a, b)] = edge
+    args_by_statement: dict[str, list[dict]] = {}
+    for a in arguments:
+        args_by_statement.setdefault(a["relation_instance_id"], []).append(a)
 
-    # class -> [(assumption, matching)]
-    class_assumptions: dict[str, list[dict]] = {}
-    for m in matching:
-        class_assumptions.setdefault(m["class_id"], []).append(m)
+    def kind_of(entity_id: str) -> str:
+        row = by_id.get(entity_id)
+        if row is None:
+            return "gone"
+        return "thing" if row["name"] is not None else "statement"
 
-    value_at: dict[tuple[str, str], dict] = {}
-    for v in values:
-        value_at[(v["class_id"], v["object_id"])] = v
+    def label(entity_id: str, depth: int = 0) -> str:
+        """How to read one entity inside a sentence: its name, or its own sentence."""
+        row = by_id.get(entity_id)
+        if row is None:
+            return "?" + _tail(entity_id)
+        if row["name"] is not None:
+            return row["name"]
+        if depth >= 1:
+            # a statement inside a statement is abbreviated instead of expanded twice
+            return "<statement " + _tail(entity_id) + ">"
+        return sentence(row, depth + 1)
 
-    def assumption_brief(aid: str) -> dict:
-        a = asm_by.get(aid, {"id": aid, "name": "(missing assumption)", "definition": ""})
-        return {"id": aid, "name": a["name"], "definition": a["definition"]}
+    def sentence(row: dict, depth: int = 0) -> str:
+        verb = label(row["relation_type_id"], depth)
+        inner = ", ".join(label(a["entity_id"], depth) for a in args_by_statement.get(row["id"], []))
+        return f"{verb}({inner})"
 
-    def criterion(cid: str) -> dict:
-        """How strongly the class applies: its own weakest requirement."""
-        rows = [
-            (assumption_brief(m["assumption_id"])["name"], price_of(m["belief"]))
-            for m in class_assumptions.get(cid, [])
+    out_statements = []
+    for r in statements:
+        cards = [
+            {
+                "id": a["entity_id"],
+                "arg_id": a["id"],
+                "kind": kind_of(a["entity_id"]),
+                "name": (by_id.get(a["entity_id"]) or {}).get("name"),
+                "label": label(a["entity_id"]),
+            }
+            for a in args_by_statement.get(r["id"], [])
         ]
-        low = _lowest(rows)
-        total = len(rows)
-        priced = sum(1 for _, p in rows if p is not None)
-        return {
-            "p": low[0] if low else None,
-            "weakest": low[1] if low else None,
-            "priced": priced,
-            "of": total,
+        out_statements.append(
+            {
+                "id": r["id"],
+                "hash": r["arguments_hash"],
+                "verb_id": r["relation_type_id"],
+                "verb": label(r["relation_type_id"], 1),
+                "verb_kind": kind_of(r["relation_type_id"]),
+                "args": cards,
+                "label": sentence(r),
+                "holes": sum(1 for c in cards if c["kind"] == "gone"),
+            }
+        )
+
+    mentions: dict[str, int] = {}
+    verbs: dict[str, int] = {}
+    for s in out_statements:
+        verbs[s["verb_id"]] = verbs.get(s["verb_id"], 0) + 1
+        for c in s["args"]:
+            mentions[c["id"]] = mentions.get(c["id"], 0) + 1
+    for entity_id, n in verbs.items():
+        mentions[entity_id] = mentions.get(entity_id, 0) + n
+
+    # How the file names arguments, in the two spellings it uses:
+    #
+    #   relation_args(<verb>, <name>, <name>, ...)   the verb's arguments, in order
+    #   relation_args(<statement>, <name>, <value>)  one argument of one statement
+    #   has(<verb>, <name>, ...)                     the same as the first, older spelling
+    #
+    # A convention, not a constraint: nothing in the schema knows what a name is. So it
+    # is read and reported, and a disagreement is shown rather than repaired.
+    signatures: dict[str, dict] = {}
+    bindings: dict[str, list[dict]] = {}
+    redeclared: dict[str, list[dict]] = {}
+    for s in out_statements:
+        if s["verb"] not in ROLE_VERBS or len(s["args"]) < 2:
+            continue
+        target, rest = s["args"][0], s["args"][1:]
+        if target["kind"] == "thing" and target["id"] in verbs:
+            declared = {
+                "verb": target["label"],
+                "roles": [a["label"] for a in rest],
+                "from": s["id"],
+                "from_label": s["label"],
+            }
+            redeclared.setdefault(target["id"], []).append(declared)
+            signatures.setdefault(target["id"], declared)
+        elif target["kind"] == "statement" and len(rest) == 2:
+            bindings.setdefault(target["id"], []).append(
+                {
+                    "role": rest[0]["label"],
+                    "value": rest[1]["label"],
+                    "value_id": rest[1]["id"],
+                    "from": s["id"],
+                    "from_label": s["label"],
+                }
+            )
+
+    for s in out_statements:
+        sig = signatures.get(s["verb_id"])
+        named = {}
+        for b in bindings.get(s["id"], []):
+            # a binding that names something the statement does not hold is not a name
+            b["fits"] = any(a["id"] == b["value_id"] for a in s["args"])
+            if b["fits"]:
+                named.setdefault(b["value_id"], b["role"])
+        for i, a in enumerate(s["args"]):
+            a["role"] = named.get(a["id"]) or (sig["roles"][i] if sig and i < len(sig["roles"]) else None)
+        s["bindings"] = bindings.get(s["id"], [])
+        s["fits"] = sig is None or len(s["args"]) == len(sig["roles"])
+
+
+    out_things = [
+        {
+            "id": t["id"],
+            "name": t["name"],
+            "definition": t["definition"],
+            "verbs": verbs.get(t["id"], 0),
+            "mentions": mentions.get(t["id"], 0),
         }
+        for t in things
+    ]
 
-    def support(*parts: float | None) -> float | None:
-        known = [p for p in parts if p is not None]
-        return min(known) if known else None
-
-    # -- objects
-    out_objects = []
-    for o in objects:
-        direct = [e for e in obj_classes.get(o["id"], []) if e["b_id"] in cls_by]
-        direct_ids = [e["b_id"] for e in direct]
-        came_by, reachable = _closure(class_edges, direct_ids)
-
-        inherited: dict[str, dict] = {}
-        for cid in reachable:
-            for m in class_assumptions.get(cid, []):
-                aid = m["assumption_id"]
-                entry = inherited.setdefault(aid, {**assumption_brief(aid), "classes": [], "via": [], "chain": []})
-                cname = cls_by[cid]["name"]
-                if cname not in entry["classes"]:
-                    entry["classes"].append(cname)
-                root = came_by.get(cid, cid)
-                via = cls_by.get(root, {}).get("name")
-                if via and via not in entry["via"]:
-                    entry["via"].append(via)
-                edge = next((e for e in direct if e["b_id"] == root), None)
-                # the steps the claim rests on, weakest first is computed below
-                steps = [
-                    {"label": f"{o['name']} is {cls_by[root]['name']}", "p": price_of(edge["belief"]) if edge else None,
-                     "table": "is_", "id": edge["id"] if edge else None},
-                    {"label": f"{cname} requires {assumption_brief(aid)['name']}", "p": price_of(m["belief"]),
-                     "table": "assumptionmatching", "id": m["id"]},
-                ]
-                if cname != cls_by.get(root, {}).get("name"):
-                    steps.insert(1, {
-                        "label": f"{cls_by.get(root, {}).get('name')} is {cname}",
-                        "p": price_of(class_edge_rows.get((root, cid), {}).get("belief")),
-                        "table": "is_",
-                        "id": class_edge_rows.get((root, cid), {}).get("id"),
-                    })
-                entry["chain"] = steps
-                entry["p"] = support(*[step["p"] for step in steps])
-                lowest = _lowest([(step["label"], step["p"]) for step in steps])
-                entry["weakest"] = lowest[1] if lowest else None
-
-        edges = []
-        for e in direct:
-            cid = e["b_id"]
-            crit = criterion(cid)
-            p = price_of(e["belief"])
-            edges.append(
-                {
-                    "id": e["id"],
-                    "class_id": cid,
-                    "class_name": cls_by[cid]["name"],
-                    "belief": p,
-                    "criterion": crit["p"],
-                    "weakest": crit["weakest"],
-                    "support": support(p, crit["p"]),
-                    "gap": (p - crit["p"]) if (p is not None and crit["p"] is not None) else None,
-                }
-            )
-
-        out_objects.append(
-            {
-                **{k: o[k] for k in ("id", "name", "definition")},
-                "classes": edges,
-                "all_classes": [
-                    {
-                        "id": cid,
-                        "name": cls_by[cid]["name"],
-                        "via": cls_by.get(came_by.get(cid, cid), {}).get("name"),
-                        "criterion": criterion(cid)["p"],
-                    }
-                    for cid in sorted(reachable, key=lambda c: cls_by[c]["name"].lower())
-                ],
-                "values": [
-                    {
-                        "id": v["id"],
-                        "class_id": v["class_id"],
-                        "class_name": cls_by.get(v["class_id"], {}).get("name", "(missing class)"),
-                        "value": v["value"],
-                        "belief": price_of(v["belief"]),
-                    }
-                    for (cid, oid), v in value_at.items()
-                    if oid == o["id"]
-                ],
-                "assumptions": sorted(inherited.values(), key=lambda a: a["name"].lower()),
-            }
-        )
-
-    # -- classes
-    out_classes = []
-    for c in classes:
-        came_by, reachable = _closure(class_edges, [c["id"]])
-        reachable.discard(c["id"])
-        inherited: dict[str, dict] = {}
-        for cid in reachable:
-            for m in class_assumptions.get(cid, []):
-                inherited.setdefault(
-                    m["assumption_id"],
-                    {
-                        **assumption_brief(m["assumption_id"]),
-                        "from": cls_by[cid]["name"],
-                        "belief": price_of(m["belief"]),
-                        "id": m["id"],
-                    },
-                )
-        crit = criterion(c["id"])
-        instances = []
-        for o in objects:
-            edge = next((e for e in obj_classes.get(o["id"], []) if e["b_id"] == c["id"]), None)
-            if edge is None:
-                continue
-            p = price_of(edge["belief"])
-            instances.append(
-                {
-                    "id": o["id"],
-                    "name": o["name"],
-                    "belief": p,
-                    "edge_id": edge["id"],
-                    "gap": (p - crit["p"]) if (p is not None and crit["p"] is not None) else None,
-                }
-            )
-        out_classes.append(
-            {
-                **{k: c[k] for k in ("id", "name", "definition")},
-                "assumptions": [
-                    {**assumption_brief(m["assumption_id"]), "belief": price_of(m["belief"]), "matching_id": m["id"]}
-                    for m in class_assumptions.get(c["id"], [])
-                ],
-                "inherited": sorted(inherited.values(), key=lambda a: a["name"].lower()),
-                "criterion": crit,
-                "instances": sorted(instances, key=lambda x: x["name"].lower()),
-                "subclasses": [
-                    {
-                        "id": x["id"],
-                        "name": x["name"],
-                        "belief": price_of(class_edge_rows.get((x["id"], c["id"]), {}).get("belief")),
-                        "edge_id": class_edge_rows.get((x["id"], c["id"]), {}).get("id"),
-                    }
-                    for x in classes
-                    if c["id"] in class_edges.get(x["id"], set())
-                ],
-                "superclasses": sorted(
-                    [
-                        {
-                            "id": cid,
-                            "name": cls_by[cid]["name"],
-                            "belief": price_of(class_edge_rows.get((c["id"], cid), {}).get("belief")),
-                            "edge_id": class_edge_rows.get((c["id"], cid), {}).get("id"),
-                            "criterion": criterion(cid)["p"],
-                        }
-                        for cid in reachable
-                    ],
-                    key=lambda x: x["name"].lower(),
-                ),
-                "values": [
-                    {
-                        "id": v["id"],
-                        "object_id": v["object_id"],
-                        "object_name": obj_by.get(v["object_id"], {}).get("name", "(missing object)"),
-                        "value": v["value"],
-                        "belief": price_of(v["belief"]),
-                    }
-                    for (cid, _oid), v in value_at.items()
-                    if cid == c["id"]
-                ],
-            }
-        )
-
-    # -- assumptions
-    out_assumptions = []
-    for a in assumptions:
-        holders = [c for c in classes if any(m["assumption_id"] == a["id"] for m in class_assumptions.get(c["id"], []))]
-        touched: dict[str, dict] = {}
-        for c in holders:
-            for other in classes:
-                carrier = other
-                if other["id"] != c["id"]:
-                    _, reach = _closure(class_edges, [other["id"]])
-                    if c["id"] not in reach:
-                        continue
-                for o in objects:
-                    if carrier["id"] not in [e["b_id"] for e in obj_classes.get(o["id"], [])]:
-                        continue
-                    entry = touched.setdefault(o["id"], {"id": o["id"], "name": o["name"], "via": []})
-                    name = c["name"] if carrier["id"] == c["id"] else f"{carrier['name']} → {c['name']}"
-                    if name not in entry["via"]:
-                        entry["via"].append(name)
-        out_assumptions.append(
-            {
-                **{k: a[k] for k in ("id", "name", "definition")},
-                "classes": [
-                    {
-                        "id": c["id"],
-                        "name": c["name"],
-                        "belief": price_of(next(m for m in class_assumptions[c["id"]] if m["assumption_id"] == a["id"])["belief"]),
-                        "matching_id": next(m for m in class_assumptions[c["id"]] if m["assumption_id"] == a["id"])["id"],
-                    }
-                    for c in holders
-                ],
-                "objects": sorted(touched.values(), key=lambda x: x["name"].lower()),
-            }
-        )
-
-    prices = claim_list(out_objects, out_classes, out_assumptions, markets)
+    legacy = [
+        {"table": name, "label": LEGACY.get(name, name)}
+        for name in sorted(tables)
+        if name not in CURRENT and not name.startswith("sqlite_")
+    ]
 
     payload = {
         "db": str(path),
         "loaded": _now(),
-        "gap_warn": GAP_WARN,
         "counts": {
-            "objects": len(objects),
-            "classes": len(classes),
-            "assumptions": len(assumptions),
-            "is": len(is_),
-            "matchings": len(matching),
-            "values": len(values),
-            "markets": len(markets),
-            "claims": len(prices),
-            "priced": sum(1 for c in prices if c["belief"] is not None),
+            "rows": len(rows),
+            "things": len(things),
+            "statements": len(out_statements),
+            "arguments": len(arguments),
+            "holes": sum(s["holes"] for s in out_statements),
         },
-        "objects": sorted(out_objects, key=lambda o: o["name"].lower()),
-        "classes": sorted(out_classes, key=lambda c: c["name"].lower()),
-        "assumptions": sorted(out_assumptions, key=lambda a: a["name"].lower()),
-        "markets": sorted(
-            [
-                {
-                    **{k: m[k] for k in ("id", "question", "binds")},
-                    "belief": price_of(m["price"]),
-                }
-                for m in markets
-            ],
-            key=lambda m: (m["question"] or "").lower(),
-        ),
-        "prices": prices,
-        "edges": is_,
-        "matchings": matching,
+        "things": sorted(out_things, key=lambda e: (e["name"].lower(), e["definition"].lower())),
+        "statements": sorted(out_statements, key=lambda s: (s["verb"].lower(), s["label"].lower())),
+        "signatures": signatures,
+        "redeclared": redeclared,
+        "role_verbs": list(ROLE_VERBS),
+        "odd": [
+            {"id": r["id"], "name": r["name"], "verb_id": r["relation_type_id"], "reason": _shape(r)}
+            for r in odd
+        ],
+        "has_unique_hash": unique_hash,
+        "legacy": legacy,
     }
     payload["issues"] = issues(payload)
     return payload
 
 
-def claim_list(objects: list[dict], classes: list[dict], assumptions: list[dict], markets: list[dict]) -> list[dict]:
-    """Every row that can be staked on, flattened: this is the market list."""
-    out: list[dict] = []
-    obj_name = {o["id"]: o["name"] for o in objects}
-    for o in objects:
-        for e in o["classes"]:
-            out.append(
-                {
-                    "table": "is_",
-                    "id": e["id"],
-                    "kind": "is",
-                    "claim": f'{o["name"]} is {e["class_name"]}',
-                    "subject": o["name"],
-                    "object": e["class_name"],
-                    "href": {"kind": "object", "id": o["id"]},
-                    "belief": e["belief"],
-                    "support": e["support"],
-                    "gap": e["gap"],
-                    "weakest": e["weakest"],
-                }
-            )
-        for v in o["values"]:
-            out.append(
-                {
-                    "table": "value",
-                    "id": v["id"],
-                    "kind": "value",
-                    "claim": f'{o["name"]}.{v["class_name"]} = {v["value"]}',
-                    "subject": o["name"],
-                    "object": v["class_name"],
-                    "href": {"kind": "object", "id": o["id"]},
-                    "belief": v["belief"],
-                    "support": v["belief"],
-                    "gap": None,
-                    "weakest": None,
-                }
-            )
-    for c in classes:
-        for a in c["assumptions"]:
-            out.append(
-                {
-                    "table": "assumptionmatching",
-                    "id": a["matching_id"],
-                    "kind": "requirement",
-                    "claim": f'{c["name"]} requires {a["name"]}',
-                    "subject": c["name"],
-                    "object": a["name"],
-                    "href": {"kind": "class", "id": c["id"]},
-                    "belief": a["belief"],
-                    "support": a["belief"],
-                    "gap": None,
-                    "weakest": None,
-                }
-            )
-        for s in c["superclasses"]:
-            out.append(
-                {
-                    "table": "is_",
-                    "id": s["edge_id"],
-                    "kind": "is",
-                    "claim": f'{c["name"]} is {s["name"]}',
-                    "subject": c["name"],
-                    "object": s["name"],
-                    "href": {"kind": "class", "id": c["id"]},
-                    "belief": s["belief"],
-                    "support": s["belief"],
-                    "gap": None,
-                    "weakest": None,
-                }
-            )
-    for m in markets:
-        p = price_of(m.get("price"))
-        out.append(
-            {
-                "table": "market",
-                "id": m["id"],
-                "kind": "market",
-                "claim": m.get("question") or "(no question)",
-                "subject": "",
-                "object": m.get("binds") or "",
-                "href": None,
-                "belief": p,
-                "support": p,
-                "gap": None,
-                "weakest": None,
-            }
-        )
-    return out
+def _has_unique_hash(con: sqlite3.Connection) -> bool:
+    """Whether the file itself refuses two statements with the same hash."""
+    for index in con.execute('pragma index_list("entity")'):
+        if index[2] and [r[2] for r in con.execute(f'pragma index_info("{index[1]}")')] == ["arguments_hash"]:
+            return True
+    return False
 
 
 def issues(payload: dict) -> list[dict]:
-    """What the prices cannot support yet.
-
-    A class is a definition plus the assumptions that must hold - that is its
-    membership criterion, and its price is the weakest of them. So the failures
-    worth surfacing are the priced ones: a claim above what it rests on, and a
-    claim that rests on nothing priced at all.
-    """
+    """What the graph cannot answer yet, and what the file cannot enforce."""
     out: list[dict] = []
 
     def add(level: str, title: str, detail: str, ref: dict | None = None) -> None:
         out.append({"level": level, "title": title, "detail": detail, "ref": ref})
 
-    warn_gap = payload.get("gap_warn", GAP_WARN)
+    for row in payload["odd"]:
+        add(
+            "warn",
+            f"a row is neither a thing nor a statement ({row['reason']})",
+            "The CHECK on entity should make this impossible, so the file was written by something that ignored it.",
+            {"kind": "statement", "id": row["id"]} if row["verb_id"] else None,
+        )
 
-    for c in payload["classes"]:
-        name, definition = c["name"].strip(), _clean(c["definition"])
-        crit = c["criterion"]
-        if not definition:
-            add("warn", f"{name} has no definition", "A class with no definition cannot be applied consistently.", {"kind": "class", "id": c["id"]})
-        elif definition.lower() == name.lower():
-            add("warn", f"{name} defines itself", f'The definition is "{definition}", which restates the name.', {"kind": "class", "id": c["id"]})
-        if not c["assumptions"] and not c["inherited"]:
-            add("warn", f"{name} has no assumptions", "Nothing has to be true for something to be this class, so nothing can be checked.", {"kind": "class", "id": c["id"]})
-        elif crit["p"] is None:
-            add("warn", f"{name} has no priced assumption", f'{crit["of"]} requirement(s), none of them traded. The price of being a {name} is unknown.', {"kind": "class", "id": c["id"]})
-        if not c["instances"] and not c["subclasses"]:
-            add("note", f"nothing is {name}", "The class exists but nothing is filed under it.", {"kind": "class", "id": c["id"]})
+    for e in payload["things"]:
+        if not _clean(e["definition"]):
+            add("warn", f'{e["name"]} has no definition', "Nothing says what the name means, so it cannot be applied the same way twice.", {"kind": "thing", "id": e["id"]})
+        elif e["definition"].strip().lower() == e["name"].strip().lower():
+            add("note", f'{e["name"]} defines itself', f'The definition is "{e["definition"]}", which only restates the name.', {"kind": "thing", "id": e["id"]})
+        if not e["mentions"]:
+            add("note", f'nothing is said about {e["name"]}', "The thing exists and no statement names it.", {"kind": "thing", "id": e["id"]})
 
-        for i in c["instances"]:
-            if i["gap"] is not None and i["gap"] >= warn_gap:
+    by_name: dict[str, list[dict]] = {}
+    for e in payload["things"]:
+        by_name.setdefault(e["name"].strip().lower(), []).append(e)
+    for name, same in by_name.items():
+        if len(same) > 1:
+            detail = "; ".join(f'"{e["definition"]}"' for e in same)
+            add("warn", f'{len(same)} things are named "{name}"', f"Different definitions, so they are different things: {detail}.", {"kind": "thing", "id": same[-1]["id"]})
+
+    for s in payload["statements"]:
+        if s["verb_kind"] == "gone":
+            add("warn", f'{s["label"]} has a verb that is gone', "The id it was written with is no longer in the entity table.", {"kind": "statement", "id": s["id"]})
+        elif s["verb_kind"] == "statement":
+            add("note", f'a statement is used as a verb in {s["label"]}', "The schema allows it; whether it means anything is up to the reader.", {"kind": "statement", "id": s["id"]})
+        if not s["args"]:
+            add("warn", f'{s["verb"]} states nothing', "A statement with no arguments asserts nothing; the writers refuse to make one.", {"kind": "statement", "id": s["id"]})
+        if any(c["id"] == s["id"] for c in s["args"]):
+            add("note", f'{s["label"]} names itself', "A statement whose own id is one of its arguments.", {"kind": "statement", "id": s["id"]})
+
+    holed = [s for s in payload["statements"] if s["holes"]]
+    if holed:
+        missing = {c["id"] for s in holed for c in s["args"] if c["kind"] == "gone"}
+        add(
+            "warn",
+            f'{len(holed)} statements name a thing that is gone',
+            f'{len(missing)} ids are not in the entity table, so those arguments read "?tail".',
+            None,
+        )
+
+    # what a verb's arguments are called, and which statements disagree with it
+    by_verb: dict[str, list[dict]] = {}
+    for s in payload["statements"]:
+        by_verb.setdefault(s["verb_id"], []).append(s)
+
+    for verb_id, mine in by_verb.items():
+        verb = mine[0]["verb"]
+        sig = payload["signatures"].get(verb_id)
+        if sig is None:
+            add(
+                "note",
+                f"{verb} has no declared arguments",
+                f'{len(mine)} statement{"s" if len(mine) != 1 else ""} {"use" if len(mine) != 1 else "uses"} it positionally, so its arguments read #1, #2.',
+                {"kind": "statement", "id": mine[0]["id"]},
+            )
+            continue
+        roles = sig["roles"]
+        misfits = [s for s in mine if not s["fits"]]
+        if misfits:
+            add(
+                "warn",
+                f'{verb} is declared to take ({", ".join(roles)}), but {len(misfits)} of its {len(mine)} do not fit',
+                f'Declared by {sig["from_label"]}. A statement whose argument count differs cannot be read as that function.',
+                {"kind": "statement", "id": misfits[0]["id"]},
+            )
+
+    for verb_id, declarations in payload["redeclared"].items():
+        if len(declarations) < 2:
+            continue
+        first, rest = declarations[0], declarations[1:]
+        others = ", ".join(f'({", ".join(d["roles"])})' for d in rest)
+        add(
+            "warn",
+            f'{first["verb"]} has its arguments declared more than once',
+            f'({", ".join(first["roles"])}) from {first["from_label"]}, then {others}. Only the first is used, so the others are probably wrong.',
+            {"kind": "statement", "id": rest[-1]["from"]},
+        )
+
+    for s in payload["statements"]:
+        for b in s["bindings"]:
+            if not b["fits"]:
                 add(
                     "warn",
-                    f"{i['name']} is {name} at {pct(i['belief'])}, but {name} only asks for {pct(crit['p'])}",
-                    f"the claim is {pct(i['gap'])} above its own criterion"
-                    + (f", whose weakest link is “{crit['weakest']}”" if crit["weakest"] else ""),
-                    {"kind": "object", "id": i["id"]},
+                    f'{s["verb"]} is said to have {b["role"]}: {b["value"]}, but {b["value"]} is not one of its arguments',
+                    f'{b["from_label"]} names an argument this statement does not hold: {s["label"]}.',
+                    {"kind": "statement", "id": s["id"]},
                 )
-            elif i["belief"] is None:
-                add("note", f"{i['name']} is {name} is unpriced", "Nobody has staked on it, so it is neither true nor false yet.", {"kind": "object", "id": i["id"]})
 
-    for o in payload["objects"]:
-        if not o["classes"]:
-            add("warn", f"{o['name']} belongs to no class", "It has no properties, so there is nothing to observe about it.", {"kind": "object", "id": o["id"]})
-        if not _clean(o["definition"]):
-            add("note", f"{o['name']} has no definition", "What the name means is not written down.", {"kind": "object", "id": o["id"]})
+    for item in payload["legacy"]:
+        add("note", f'leftover table "{item["table"]}"', "The current schema no longer reads it, so its rows are stale.", None)
 
-    for a in payload["assumptions"]:
-        if not a["classes"]:
-            add("warn", f"{a['name']} is required by nothing", "No class lists it, so no claim rests on it.", {"kind": "assumption", "id": a["id"]})
-        if _clean(a["definition"]).lower() == a["name"].lower():
-            add("note", f"{a['name']} defines itself", "The definition restates the name.", {"kind": "assumption", "id": a["id"]})
+    if not payload["has_unique_hash"]:
+        add(
+            "warn",
+            "the file does not refuse duplicate statements",
+            "entity.arguments_hash has no unique index, so only the two writers prevent the same statement being written twice.",
+            None,
+        )
 
-    known = {o["id"] for o in payload["objects"]} | {c["id"] for c in payload["classes"]}
-    class_ids = {c["id"] for c in payload["classes"]}
-    for edge in payload["edges"]:
-        if edge["a_id"] not in known:
-            add("warn", "dangling is_ edge", f'{edge["id"]} points at a row that is gone.', None)
-        if edge["b_id"] not in class_ids:
-            add("warn", "is_ points at no class", f'{edge["id"]} names a class that is not in the table.', None)
-
-    for m in payload["markets"]:
-        if m["belief"] is None:
-            add("note", f"market “{m['question'] or m['id']}” is unpriced", "A market with no price is a question nobody has answered with money.", None)
+    add(
+        "note",
+        "statements are not dated",
+        "There is no time column, so a statement that can change - a country's GDP, a club's manager - is written as if it always held.",
+        None,
+    )
 
     return out
 
 
-def pct(p: float | None) -> str:
-    return "—" if p is None else f"{round(p * 100)}%"
-
-
 # -- writing ---------------------------------------------------------------
-def _find(con: sqlite3.Connection, table: str, row_id: str) -> sqlite3.Row:
-    row = con.execute(f'select * from "{table}" where id = ?', (row_id,)).fetchone()
+def _find(con: sqlite3.Connection, row_id: str) -> sqlite3.Row:
+    row = con.execute('select * from "entity" where id = ?', (row_id,)).fetchone()
     if row is None:
-        raise StoreError(f"no {table} with id {row_id}")
+        raise StoreError(f"no entity with id {row_id}")
     return row
 
 
-def _unique_name(con: sqlite3.Connection, table: str, name: str, row_id: str | None = None) -> None:
-    clash = con.execute(f'select id from "{table}" where lower(name) = lower(?)', (name,)).fetchone()
+def _unique_definition(con: sqlite3.Connection, definition: str, row_id: str | None = None) -> None:
+    if not definition:
+        return
+    clash = con.execute(
+        'select id from "entity" where lower(definition) = lower(?)', (definition,)
+    ).fetchone()
     if clash is not None and clash["id"] != row_id:
-        raise StoreError(f"{name} already exists")
+        raise StoreError(f"that definition is already taken: {definition}")
 
 
 def _require(payload: dict, *keys: str) -> None:
@@ -582,207 +439,104 @@ def _require(payload: dict, *keys: str) -> None:
             raise StoreError(f"{key} is required")
 
 
-def belief_arg(raw) -> float | None:
-    """Accept ``0.62``, ``62`` or ``"62%"``; empty means unpriced."""
-    if raw is None or raw == "":
-        return None
-    text = str(raw).strip().rstrip("%").strip()
-    try:
-        number = float(text)
-    except ValueError:
-        raise StoreError(f"not a probability: {raw!r}") from None
-    if number > 1.0:
-        number = number / 100.0
-    if number < 0.0 or number > 1.0:
-        raise StoreError("a probability is between 0 and 1 (or 0 and 100%)")
-    return number
-
-
-CLAIM_TABLES = {"is_", "assumptionmatching", "value", "market"}
-
-
 def mutate(op: str, payload: dict, path: Path | str = SCHEMA) -> dict:
-    """Apply one change and return the new state."""
     con = connect(path)
     try:
-        with con:  # one transaction: either the change happens or it does not
+        with con:
             _apply(con, op, payload)
+    except sqlite3.IntegrityError as exc:
+        # a constraint said no: that is a refusal to report, not a crash
+        raise StoreError(f"the database refused that: {exc}") from None
     finally:
         con.close()
     return state(path)
 
 
 def _apply(con: sqlite3.Connection, op: str, p: dict) -> None:
-    if op == "claim.price":
-        table = p.get("table")
-        if table not in CLAIM_TABLES:
-            raise StoreError(f"cannot price a {table!r}")
+    if op == "entity.create":
+        _require(p, "name", "definition")
+        definition = _clean(p["definition"])
+        _unique_definition(con, definition)
+        con.execute(
+            'insert into "entity" (id, name, definition) values (?, ?, ?)',
+            (new_id(), _clean(p["name"]), definition),
+        )
+    elif op == "entity.update":
+        _require(p, "id", "name", "definition")
+        row = _find(con, p["id"])
+        if row["relation_type_id"] is not None:
+            raise StoreError("that row is a statement: it has no name to change")
+        definition = _clean(p["definition"])
+        _unique_definition(con, definition, p["id"])
+        con.execute(
+            'update "entity" set name = ?, definition = ? where id = ?',
+            (_clean(p["name"]), definition, p["id"]),
+        )
+    elif op == "entity.delete":
         _require(p, "id")
-        _find(con, table, p["id"])
-        column = "price" if table == "market" else "belief"
-        con.execute(f'update "{table}" set {column} = ? where id = ?', (belief_arg(p.get("belief")), p["id"]))
+        _find(con, p["id"])
+        _delete(con, [p["id"]])
 
-    elif op == "object.create":
-        _require(p, "name")
-        name = _clean(p["name"])
-        _unique_name(con, "object", name)
+    elif op == "statement.create":
+        _require(p, "verb_id")
+        verb = _find(con, p["verb_id"])
+        if verb["relation_type_id"] is not None:
+            raise StoreError("that row is a statement, so it cannot be a verb")
+        args = [a for a in (p.get("args") or []) if a]
+        if not args:
+            raise StoreError("a statement needs at least one argument")
+        for argument in args:
+            _find(con, argument)
+        digest = statement_key(p["verb_id"], args)
+        exists = con.execute('select 1 from "entity" where arguments_hash = ?', (digest,)).fetchone()
+        if exists:
+            return  # said before: this is that statement, not another one
+        statement_id = new_id()
         con.execute(
-            'insert into "object" (id, name, definition) values (?, ?, ?)',
-            (new_id(), name, _clean(p.get("definition"))),
+            'insert into "entity" (id, relation_type_id, arguments_hash) values (?, ?, ?)',
+            (statement_id, p["verb_id"], digest),
         )
-    elif op == "object.update":
-        _require(p, "id", "name")
-        _find(con, "object", p["id"])
-        name = _clean(p["name"])
-        _unique_name(con, "object", name, p["id"])
-        con.execute(
-            'update "object" set name = ?, definition = ? where id = ?',
-            (name, _clean(p.get("definition")), p["id"]),
-        )
-    elif op == "object.delete":
-        _require(p, "id")
-        _find(con, "object", p["id"])
-        con.execute('delete from "value" where object_id = ?', (p["id"],))
-        con.execute('delete from "is_" where a_id = ? and a_kind = ?', (p["id"], "object"))
-        con.execute('delete from "object" where id = ?', (p["id"],))
-
-    elif op == "class.create":
-        _require(p, "name")
-        name = _clean(p["name"])
-        _unique_name(con, "class", name)
-        con.execute(
-            'insert into "class" (id, name, definition) values (?, ?, ?)',
-            (new_id(), name, _clean(p.get("definition"))),
-        )
-    elif op == "class.update":
-        _require(p, "id", "name")
-        _find(con, "class", p["id"])
-        name = _clean(p["name"])
-        _unique_name(con, "class", name, p["id"])
-        con.execute(
-            'update "class" set name = ?, definition = ? where id = ?',
-            (name, _clean(p.get("definition")), p["id"]),
-        )
-    elif op == "class.delete":
-        _require(p, "id")
-        _find(con, "class", p["id"])
-        con.execute('delete from "value" where class_id = ?', (p["id"],))
-        con.execute('delete from "assumptionmatching" where class_id = ?', (p["id"],))
-        con.execute('delete from "is_" where b_id = ?', (p["id"],))
-        con.execute('delete from "is_" where a_id = ? and a_kind = ?', (p["id"], "class"))
-        con.execute('delete from "class" where id = ?', (p["id"],))
-
-    elif op == "assumption.create":
-        _require(p, "name")
-        name = _clean(p["name"])
-        _unique_name(con, "assumption", name)
-        con.execute(
-            'insert into "assumption" (id, name, definition) values (?, ?, ?)',
-            (new_id(), name, _clean(p.get("definition"))),
-        )
-    elif op == "assumption.update":
-        _require(p, "id", "name")
-        _find(con, "assumption", p["id"])
-        name = _clean(p["name"])
-        _unique_name(con, "assumption", name, p["id"])
-        con.execute(
-            'update "assumption" set name = ?, definition = ? where id = ?',
-            (name, _clean(p.get("definition")), p["id"]),
-        )
-    elif op == "assumption.delete":
-        _require(p, "id")
-        _find(con, "assumption", p["id"])
-        con.execute('delete from "assumptionmatching" where assumption_id = ?', (p["id"],))
-        con.execute('delete from "assumption" where id = ?', (p["id"],))
-
-    elif op == "is.add":
-        _require(p, "a_id", "b_id")
-        a_kind = p.get("a_kind") or "object"
-        if a_kind not in ("object", "class"):
-            raise StoreError(f"a_kind must be object or class, not {a_kind!r}")
-        _find(con, a_kind, p["a_id"])
-        _find(con, "class", p["b_id"])
-        if p["a_id"] == p["b_id"]:
-            raise StoreError("a class cannot be a class of itself")
-        exists = con.execute('select id from "is_" where a_id = ? and b_id = ?', (p["a_id"], p["b_id"])).fetchone()
-        if exists is not None:
-            # The pair is already stated, so saying it twice adds nothing - but a
-            # price on it is a new opinion, so that part is kept.
-            belief = belief_arg(p.get("belief"))
-            if belief is not None:
-                con.execute('update "is_" set belief = ? where id = ?', (belief, exists["id"]))
-            return
-        con.execute(
-            'insert into "is_" (id, a_id, a_kind, b_id, belief) values (?, ?, ?, ?, ?)',
-            (new_id(), p["a_id"], a_kind, p["b_id"], belief_arg(p.get("belief"))),
-        )
-    elif op == "is.remove":
-        _require(p, "id")
-        _find(con, "is_", p["id"])
-        con.execute('delete from "is_" where id = ?', (p["id"],))
-
-    elif op == "assumption.link":
-        _require(p, "class_id", "assumption_id")
-        _find(con, "class", p["class_id"])
-        _find(con, "assumption", p["assumption_id"])
-        exists = con.execute(
-            'select id from "assumptionmatching" where class_id = ? and assumption_id = ?',
-            (p["class_id"], p["assumption_id"]),
-        ).fetchone()
-        if exists is not None:
-            belief = belief_arg(p.get("belief"))
-            if belief is not None:
-                con.execute('update "assumptionmatching" set belief = ? where id = ?', (belief, exists["id"]))
-            return
-        con.execute(
-            'insert into "assumptionmatching" (id, class_id, assumption_id, belief) values (?, ?, ?, ?)',
-            (new_id(), p["class_id"], p["assumption_id"], belief_arg(p.get("belief"))),
-        )
-    elif op == "assumption.unlink":
-        _require(p, "id")
-        _find(con, "assumptionmatching", p["id"])
-        con.execute('delete from "assumptionmatching" where id = ?', (p["id"],))
-
-    elif op == "value.set":
-        _require(p, "class_id", "object_id", "value")
-        _find(con, "class", p["class_id"])
-        _find(con, "object", p["object_id"])
-        try:
-            number = int(p["value"])
-        except (TypeError, ValueError):
-            raise StoreError(f"value must be a whole number, not {p['value']!r}") from None
-        found = con.execute(
-            'select id from "value" where class_id = ? and object_id = ?', (p["class_id"], p["object_id"])
-        ).fetchone()
-        if found is None:
+        for argument in args:
             con.execute(
-                'insert into "value" (id, class_id, object_id, value, belief) values (?, ?, ?, ?, ?)',
-                (new_id(), p["class_id"], p["object_id"], number, belief_arg(p.get("belief"))),
+                'insert into "relation_argument" (id, entity_id, relation_instance_id) values (?, ?, ?)',
+                (new_id(), argument, statement_id),
             )
-        else:
-            con.execute('update "value" set value = ? where id = ?', (number, found["id"]))
-    elif op == "value.clear":
+    elif op == "statement.delete":
         _require(p, "id")
-        _find(con, "value", p["id"])
-        con.execute('delete from "value" where id = ?', (p["id"],))
-
-    elif op == "market.create":
-        _require(p, "question")
-        con.execute(
-            'insert into "market" (id, question, binds, price) values (?, ?, ?, ?)',
-            (new_id(), _clean(p["question"]), _clean(p.get("binds")), belief_arg(p.get("belief"))),
-        )
-    elif op == "market.update":
-        _require(p, "id", "question")
-        _find(con, "market", p["id"])
-        con.execute(
-            'update "market" set question = ?, binds = ?, price = ? where id = ?',
-            (_clean(p["question"]), _clean(p.get("binds")), belief_arg(p.get("belief")), p["id"]),
-        )
-    elif op == "market.delete":
-        _require(p, "id")
-        _find(con, "market", p["id"])
-        con.execute('delete from "market" where id = ?', (p["id"],))
+        row = _find(con, p["id"])
+        if row["relation_type_id"] is None:
+            raise StoreError("that row is a thing, not a statement")
+        _delete(con, [p["id"]])
 
     else:
         raise StoreError(f"unknown operation {op!r}")
+
+
+def _delete(con: sqlite3.Connection, ids: list[str]) -> None:
+    """Delete these rows, and every statement that names one of them, transitively.
+
+    A statement without its argument would no longer be the statement its hash says it
+    is, so it goes too. Statements can name statements, so this walks up until nothing
+    new is named.
+    """
+    seen: set[str] = set()
+    todo = list(ids)
+    while todo:
+        current = todo.pop()
+        if current in seen:
+            continue
+        seen.add(current)
+        for row in con.execute(
+            'select relation_instance_id as id from "relation_argument" where entity_id = ?', (current,)
+        ):
+            todo.append(row["id"])
+        for row in con.execute('select id from "entity" where relation_type_id = ?', (current,)):
+            todo.append(row["id"])
+
+    for row_id in seen:
+        con.execute(
+            'delete from "relation_argument" where relation_instance_id = ? or entity_id = ?',
+            (row_id, row_id),
+        )
+    for row_id in seen:
+        con.execute('delete from "entity" where id = ?', (row_id,))

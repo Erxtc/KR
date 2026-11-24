@@ -1,117 +1,161 @@
+from typing import Literal, overload
+
 from sqlmodel import select
 
+from db import key
 from db.db import get_session
-from db.schema import Assumption, AssumptionMatching, Class, Entity, EntityKind, Is_
+from db.schema import (
+    Entity,
+    RelationArgument,
+)
 
 
-class ObjectNotFoundError(Exception):
+class EntityNotFoundError(Exception):
     pass
 
 
-class ClassNotFoundError(Exception):
-    pass
+@overload
+def get_entity(name: str, check: Literal[True] = True) -> Entity: ...
 
 
-class AssumptionNotFoundError(Exception):
-    pass
+@overload
+def get_entity(name: str, check: Literal[False]) -> Entity | None: ...
 
 
-def get_object(name: str) -> Entity:
+@overload
+def get_entity(entity: Entity, check: Literal[True] = True) -> Entity: ...
+
+
+@overload
+def get_entity(entity: Entity, check: Literal[False]) -> Entity | None: ...
+
+
+@overload
+def get_entity(
+    relation_type: Entity,
+    arguments: list[Entity],
+    check: Literal[True] = True,
+) -> Entity: ...
+
+
+@overload
+def get_entity(
+    relation_type: Entity,
+    arguments: list[Entity],
+    check: Literal[False],
+) -> Entity | None: ...
+
+
+def get_entity(
+    name_or_entity: str | Entity,
+    arguments: list[Entity] | None = None,
+    check: bool = True,
+) -> Entity | None:
     with get_session() as session:
-        object: Entity | None = session.exec(
-            select(Entity).where(Entity.name == name)
-        ).first()
+        if isinstance(name_or_entity, str):
+            statement = select(Entity).where(Entity.name == name_or_entity)
 
-        if not object:
-            raise ObjectNotFoundError(f"Object {name} not found")
+        elif arguments is None:
+            statement = select(Entity).where(
+                Entity.definition == name_or_entity.definition
+            )
 
-        return object
+        else:
+            args_hashed = key.statement_key(
+                name_or_entity.id,
+                [argument.id for argument in arguments],
+            )
+
+            statement = (
+                select(Entity)
+                .where(Entity.relation_type_id == name_or_entity.id)
+                .where(Entity.arguments_hash == args_hashed)
+            )
+
+        entity = session.exec(statement).first()
+
+        if check and entity is None:
+            raise EntityNotFoundError(f"Entity {name_or_entity} not found")
+
+        return entity
 
 
-def get_class(name: str) -> Class:
+def create_entity(entity: Entity) -> Entity:
     with get_session() as session:
-        class_: Class | None = session.exec(
-            select(Class).where(Class.name == name)
-        ).first()
-
-        if not class_:
-            raise ClassNotFoundError(f"Class {name} not found")
-
-        return class_
-
-
-def set_is(a: Entity | Class, b: Class) -> Is_:
-    with get_session() as session:
-        exists: Is_ | None = session.exec(
-            select(Is_).where(Is_.a_id == a.id).where(Is_.b_id == b.id)
-        ).first()
-
+        exists = get_entity(entity, check=False)
         if exists:
             return exists
 
-        is_ = Is_(
-            a_id=a.id,
-            a_kind=EntityKind.object if isinstance(a, Entity) else EntityKind.class_,
-            b_id=b.id,
+        session.add(entity)
+        session.commit()
+        session.refresh(entity)
+
+        return entity
+
+
+def create_relation_type(relation_type: Entity) -> Entity:
+    with get_session() as session:
+        relation_type = create_entity(relation_type)
+
+        is_ = get_entity("is")
+        relation = get_entity("relation")
+
+        relate(
+            relation_type=is_,
+            arguments=[relation_type, relation],
         )
 
-        session.add(is_)
         session.commit()
-        session.refresh(is_)
-        return is_
+        session.add(relation_type)
+
+        return relation_type
 
 
-def set_assumption(class_: Class, assumption: Assumption) -> AssumptionMatching:
+def relate(relation_type: Entity, arguments: list[Entity]) -> Entity:
+    if not arguments:
+        raise ValueError("a statement needs at least one argument")
+
+    args_hashed = key.statement_key(
+        relation_type.id, [argument.id for argument in arguments]
+    )
+
     with get_session() as session:
-        exists: AssumptionMatching | None = session.exec(
-            select(AssumptionMatching)
-            .where(AssumptionMatching.class_id == class_.id)
-            .where(AssumptionMatching.assumption_id == assumption.id)
-        ).first()
+        existing = get_entity(relation_type, arguments, check=False)
+        if existing:
+            return existing
 
-        if exists:
-            return exists
-
-        is_ = AssumptionMatching(
-            class_id=class_.id,
-            assumption_id=assumption.id,
+        relation = Entity(
+            relation_type_id=relation_type.id,
+            arguments_hash=args_hashed,
         )
 
-        session.add(is_)
+        session.add(relation)
+        session.flush()
+
+        for argument in arguments:
+            session.add(
+                RelationArgument(
+                    relation_instance_id=relation.id,
+                    entity_id=argument.id,
+                )
+            )
+
         session.commit()
-        session.refresh(is_)
-        return is_
+        session.refresh(relation)
+
+        return relation
 
 
-def get_assumption(name: str) -> Assumption:
-    with get_session() as session:
-        assumption: Assumption | None = session.exec(
-            select(Assumption).where(Assumption.name == name)
-        ).first()
-
-        if not assumption:
-            raise AssumptionNotFoundError(f"Assumption {name} not found")
-
-        return assumption
+def get_parameters(relation: Entity):
+    parameters = get_entity("parameters")
 
 
-def set_has(class_: Class, assumption: Assumption) -> AssumptionMatching:
-    with get_session() as session:
-        exists: AssumptionMatching | None = session.exec(
-            select(AssumptionMatching)
-            .where(AssumptionMatching.class_id == class_.id)
-            .where(AssumptionMatching.assumption_id == assumption.id)
-        ).first()
+def relate_args(relation_type: Entity, params: list[Entity], arguments: list[Entity]):
+    if len(params) != len(arguments):
+        raise Exception("Param len != arguments len", params, arguments)
 
-        if exists:
-            return exists
+    relation = relate(relation_type, arguments)
 
-        is_ = AssumptionMatching(
-            class_id=class_.id,
-            assumption_id=assumption.id,
-        )
-
-        session.add(is_)
-        session.commit()
-        session.refresh(is_)
-        return is_
+    for i, argument in enumerate(arguments):
+        parameter: Entity = params[i]
+        relate(relation, [parameter, argument])

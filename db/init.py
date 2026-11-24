@@ -1,66 +1,115 @@
-from sqlmodel import select
-
-from db.db import create_db, get_session
-from db.schema import Assumption, Class, Entity
+from db.db import create_db
+from db.schema import Entity
+from main import create_entity, create_relation_type
 
 create_db()
 
-objects: list[Entity] = [
-    Entity(name="NS", definition="Dutch NS railway"),
-    Entity(name="Sweden", definition="Sweden"),
-    Entity(name="2030", definition="Year 2030"),
-    Entity(name="FC Barcelona", definition="Football Team A Club"),
-    Entity(name="Nottingham FC", definition="Football Team B Club"),
+is_ = Entity(
+    name="is",
+    definition="An entity is a particular entity class",
+)
+
+
+entities = [
+    Entity(name="Entity", definition="Entity"),
+    Entity(name="NS", definition="Dutch railway company"),
+    Entity(name="Sweden", definition="Country in Northern Europe"),
+    Entity(name="FC Barcelona", definition="Football club"),
+    Entity(name="Nottingham FC", definition="Football club"),
+    Entity(name="relation", definition="relation"),
+    Entity(name="GDP", definition="GDP"),
+    Entity(name="country", definition="A country"),
+    Entity(name="company", definition="A company"),
+    Entity(name="parameter", definition="parameter"),
+    Entity(name="relation_args", definition="relation arguments"),
+    Entity(name="attribute", definition="attribute"),
+    is_,
 ]
 
-classes = [
-    Class(name="scammer", definition="scams people"),
-    Class(name="country", definition="country"),
-    Class(name="GDP", definition="GDP"),
-    Class(name="ceo", definition="ceo"),
-    Class(name="company", definition="An organization that sells stuff"),
-    Class(name="date_founded", definition="Founding date of an entity"),
-    Class(name="safety_index", definition="Safety of X from 0-10"),
-    Class(name="is_public", definition="Is X a public company"),
-    Class(
-        name="football team", definition="An organization that primarily plays football"
+relation_types = [
+    is_,
+    Entity(
+        name="has_value",
+        definition="An entity or variable has a particular value",
+    ),
+    Entity(
+        name="has",
+        definition="has",
+    ),
+    Entity(
+        name="predicate",
+        definition="Predicate",
+    ),
+    Entity(
+        name="instance_of",
+        definition="An entity is an instance of a particular class",
+    ),
+    Entity(
+        name="subclass",
+        definition="A class is a particular subclass of class",
+    ),
+    Entity(
+        name="class",
+        definition="Class",
+    ),
+    Entity(
+        name="has_attribute",
+        definition="has attribute",
+    ),
+    Entity(
+        name="subject",
+        definition="Subject",
+    ),
+    Entity(
+        name="object",
+        definition="Object",
+    ),
+    Entity(
+        name="predicate",
+        definition="Predicate",
+    ),
+    Entity(
+        name="participates_in",
+        definition="An entity participates in a process",
+    ),
+    Entity(
+        name="causes",
+        definition="A causal relationship",
+    ),
+    Entity(
+        name="contains",
+        definition="An entity contains another entity",
+    ),
+    Entity(
+        name="equals",
+        definition="Two values or variables are equal",
+    ),
+    Entity(
+        name="chemical_reaction",
+        definition="A chemical process transforming reactants into products",
     ),
 ]
 
-assumptions = [
-    Assumption(name="Makes a profit", definition="Makes a profit"),
-    Assumption(name="Has a population", definition="Has a population"),
-    Assumption(
-        name="Has an intention to make profit",
-        definition="Has an intention to make profit",
-    ),
-    Assumption(
-        name="Deliberately deceives people", definition="Deliberately deceives people"
-    ),
-    Assumption(name="Is an organization", definition="Is an organization"),
-]
+# schemas = [
+#     EntityClass(name="company", definition="A business organization"),
+#     EntityClass(name="country", definition="A sovereign country"),
+#     EntityClass(name="football_team", definition="A football club"),
+#     EntityClass(name="person", definition="An individual human"),
+#     EntityClass(name="chemical", definition="A chemical substance"),
+#     EntityClass(name="GDP", definition="GDP"),
+#     EntityClass(name="USD", definition="USD"),
+# ]
 
 
 def load_db() -> None:
-    with get_session() as session:
-        seed_records = (
-            (Entity, objects),
-            (Class, classes),
-            (Assumption, assumptions),
-        )
-        for model, records in seed_records:
-            for record in records:
-                exists = session.exec(
-                    select(model).where(model.definition == record.definition)
-                ).first()
-
-                if exists:
-                    continue
-
-                print(f"Creating {model.__name__}: {record.name}")
-                session.add(record)
-
-        session.commit()
+    seed_records = (
+        (create_entity, entities),
+        (create_relation_type, relation_types),
+        # (Assumption, assumptions),
+    )
+    for create_func, records in seed_records:
+        for entity in records:
+            create_func(entity)
 
 
 if __name__ == "__main__":

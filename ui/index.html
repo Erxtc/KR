@@ -15,10 +15,8 @@
   </div>
 
   <nav class="tabs" id="tabs" aria-label="views">
-    <button class="tab" data-view="markets">markets<span class="n" id="nMarkets">0</span></button>
-    <button class="tab" data-view="objects">objects<span class="n" id="nObjects">0</span></button>
-    <button class="tab" data-view="classes">classes<span class="n" id="nClasses">0</span></button>
-    <button class="tab" data-view="assumptions">assumptions<span class="n" id="nAssumptions">0</span></button>
+    <button class="tab" data-view="statements">statements<span class="n" id="nStatements">0</span></button>
+    <button class="tab" data-view="things">things<span class="n" id="nEntities">0</span></button>
     <button class="tab" data-view="gaps">gaps<span class="n" id="nIssues">0</span></button>
   </nav>
 
@@ -27,13 +25,15 @@
     <kbd>/</kbd>
   </div>
 
+  <button class="btn" id="modeBtn" aria-pressed="true" title="draw a statement as a function of its named arguments, or as a plain call">f(name: x)</button>
+
   <button class="btn primary" id="newBtn">＋ new</button>
 </header>
 
 <main class="main">
   <aside class="side">
     <div class="side-head">
-      <span id="listTitle">markets</span>
+      <span id="listTitle">statements</span>
       <span class="dim" id="listCount"></span>
     </div>
     <div class="list" id="list" role="listbox" aria-label="items"></div>
@@ -47,23 +47,29 @@
 
 <dialog id="newDialog" class="dlg">
   <form method="dialog" id="newForm">
-    <h2>new <span id="newKind">object</span></h2>
-    <label class="field">
-      <span id="newNameLabel">name</span>
-      <input id="newName" required autocomplete="off" spellcheck="false" placeholder="NS, scammer, Deliberately deceives people" />
+    <h2>new <span id="newKind">thing</span></h2>
+
+    <label class="field" id="newNameField">
+      <span>name</span>
+      <input id="newName" autocomplete="off" spellcheck="false" placeholder="Sweden, country, is" />
     </label>
-    <label class="field">
-      <span id="newDefLabel">definition</span>
+
+    <label class="field" id="newDefField">
+      <span>definition</span>
       <textarea id="newDef" rows="3" placeholder="what the name means, so it can be applied the same way twice"></textarea>
     </label>
-    <label class="field" id="newBindsField" hidden>
-      <span>binds to (optional)</span>
-      <input id="newBinds" autocomplete="off" spellcheck="false" placeholder="NS.is.scammer — free text, so a market can price anything" />
+
+    <label class="field" id="newTypeField" hidden>
+      <span>verb</span>
+      <select id="newType"></select>
     </label>
-    <label class="field">
-      <span id="newPriceLabel">price (optional)</span>
-      <input id="newPrice" autocomplete="off" spellcheck="false" placeholder="62% — leave empty if nobody has staked yet" />
-    </label>
+
+    <div class="field" id="newArgsField" hidden>
+      <span>arguments — things or statements. the set is what identifies it</span>
+      <div id="newArgs" class="argrows"></div>
+      <button type="button" class="btn tiny" id="newArgAdd">＋ argument</button>
+    </div>
+
     <p class="dlg-note" id="newNote"></p>
     <div class="dlg-actions">
       <button class="btn" value="cancel" formnovalidate>cancel</button>
