@@ -8,10 +8,12 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "cryptography>=50.0.2",
     "psycopg2-binary>=2.9.13",
     "psycopg[binary]>=3.3.9",
     "pydantic-settings>=2.16.3",
     "python-dotenv>=1.2.4",
+    "rfc8785>=0.1.4",
     "sqlmodel>=0.0.50",
 ]
 

@@ -55,6 +55,10 @@ CURRENT = ("entity", "relation_argument")
 #: Nothing enforces it; the UI reads it and reports where it does not hold.
 ROLE_VERBS = ("relation_args", "has")
 
+#: how deep a statement inside a statement is written out before it is abbreviated.
+#: A reaction is three deep: chemical_reaction(input(chemical(H2O), ...), ...)
+NEST = 3
+
 LEGACY = {
     "object": "objects",
     "class": "classes",
@@ -151,8 +155,8 @@ def state(path: Path | str = SCHEMA) -> dict:
             return "?" + _tail(entity_id)
         if row["name"] is not None:
             return row["name"]
-        if depth >= 1:
-            # a statement inside a statement is abbreviated instead of expanded twice
+        if depth >= NEST:
+            # a statement nested this deep is abbreviated instead of expanded forever
             return "<statement " + _tail(entity_id) + ">"
         return sentence(row, depth + 1)
 

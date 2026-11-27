@@ -98,7 +98,7 @@ class Handler(BaseHTTPRequestHandler):
         """A tab closing is not an event; a reset does not deserve a traceback."""
         try:
             super().handle_one_request()
-        except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError):
+        except ConnectionResetError, ConnectionAbortedError, BrokenPipeError:
             self.close_connection = True
 
     # -- plumbing ----------------------------------------------------------
@@ -112,7 +112,11 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _json(self, status: int, payload: dict) -> None:
-        self._send(status, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
+        self._send(
+            status,
+            json.dumps(payload).encode("utf-8"),
+            "application/json; charset=utf-8",
+        )
 
     def _body(self) -> dict:
         length = int(self.headers.get("Content-Length") or 0)
@@ -138,7 +142,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(500, {"error": str(exc), "trace": traceback.format_exc()})
             return
         if route == "/api/health":
-            self._json(200, {"ok": True, "db": str(self.app.db), "exists": self.app.db.exists()})
+            self._json(
+                200,
+                {"ok": True, "db": str(self.app.db), "exists": self.app.db.exists()},
+            )
             return
         entry = STATIC.get(route)
         if entry is None:
@@ -147,7 +154,9 @@ class Handler(BaseHTTPRequestHandler):
         name, ctype = entry
         file = UI / name
         if not file.exists():
-            self._send(404, f"{name} is missing\n".encode(), "text/plain; charset=utf-8")
+            self._send(
+                404, f"{name} is missing\n".encode(), "text/plain; charset=utf-8"
+            )
             return
         self._send(200, file.read_bytes(), ctype)
 

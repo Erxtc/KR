@@ -1,5 +1,6 @@
 System for counting reads for web vs for download to separate
 1GB max per peron
+Anti insider trading
 
 For .chemical, it should be able to absorb default conditions, like temperature X, whatever the default currently is, and copy the default assumptions, not just relate as the default can change
 

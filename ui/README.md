@@ -82,6 +82,7 @@ plain `verb(argument, argument)` the table actually holds.
 | view | what it answers |
 | --- | --- |
 | **statements** | every statement-shaped row, as `verb(name: argument)` or `verb(argument)` |
+| **relations** | the kinds of relation — every thing used as a verb — with its declared arguments and how many statements use it |
 | **things** | every name-shaped row, and every statement it is the verb of or is named in |
 | **gaps** | what the statements do not back up: arguments naming ids that are not in the table, names that point at nothing, a verb whose arguments are declared twice, two things with one name, definitions that only restate the name, things nothing is said about, statements with no date |
 
@@ -91,11 +92,31 @@ thing's page lists the statements it appears in, and each of those names more ro
 `?tail` is an argument whose id is not in the entity table. The statement is still
 there and still has its identity; only what it pointed at is missing. A statement
 written in green mono is a statement standing where a thing can stand — an argument or
-a verb that is itself a claim.
+a verb that is itself a claim — and it is drawn out in full, three deep, so
+`chemical_reaction(input(chemical(H2O), …), output(…))` reads as one expression.
 
 The UI says "thing" for the name-shaped row, because "entity" is the table and a
 statement is an entity too. The operations say `entity.create` and so on because they
 are table operations.
+
+## Adding a relation
+
+**state a relation** asks for a verb and its arguments, both by name, and draws the
+result as you type. A name it does not know is red until it exists; every name is a
+datalist, so the file's own vocabulary is one keystroke away. Each argument also takes
+a name of its own — that is how the composer writes `relation_args` for you, when the
+verb's declaration does not already name that position. If the statement is already in
+the file, the button offers to open it instead of writing it twice.
+
+**＋ chemical reaction** builds the whole shape from the file's own convention:
+
+    chemical_reaction( input( chemical(H2O), chemical(H3O), temperature K(293.15) ),
+                       output( chemical(H5O) ) )
+
+You give reactants, products, and optionally a condition; it adds the substances that
+do not exist yet (with the name as the definition, which the gaps view will point at),
+states `chemical(X)` for each, then `input`, `output`, and the reaction. Every step is
+idempotent: running it on a reaction that is already there states nothing new.
 
 ## Files
 

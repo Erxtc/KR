@@ -7,6 +7,7 @@ from db.db import get_session
 from db.schema import (
     Entity,
     RelationArgument,
+    Type,
 )
 
 
@@ -15,25 +16,29 @@ class EntityNotFoundError(Exception):
 
 
 @overload
-def get_entity(name: str, check: Literal[True] = True) -> Entity: ...
+def get_entity(
+    target: str | float | Entity,
+    /,
+    *,
+    check: Literal[True] = True,
+) -> Entity: ...
 
 
 @overload
-def get_entity(name: str, check: Literal[False]) -> Entity | None: ...
-
-
-@overload
-def get_entity(entity: Entity, check: Literal[True] = True) -> Entity: ...
-
-
-@overload
-def get_entity(entity: Entity, check: Literal[False]) -> Entity | None: ...
+def get_entity(
+    target: str | float | Entity,
+    /,
+    *,
+    check: Literal[False],
+) -> Entity | None: ...
 
 
 @overload
 def get_entity(
     relation_type: Entity,
     arguments: list[Entity],
+    /,
+    *,
     check: Literal[True] = True,
 ) -> Entity: ...
 
@@ -42,49 +47,63 @@ def get_entity(
 def get_entity(
     relation_type: Entity,
     arguments: list[Entity],
+    /,
+    *,
     check: Literal[False],
 ) -> Entity | None: ...
 
 
 def get_entity(
-    name_or_entity: str | Entity,
+    target: str | float | Entity,
     arguments: list[Entity] | None = None,
+    /,
+    *,
     check: bool = True,
 ) -> Entity | None:
     with get_session() as session:
-        if isinstance(name_or_entity, str):
-            statement = select(Entity).where(Entity.name == name_or_entity)
+        print("float", target)
+        if isinstance(target, str):
+            statement = select(Entity).where(Entity.name == target)
+
+        elif isinstance(target, (float, int)):
+            statement = select(Entity).where(Entity.value == float(target))
 
         elif arguments is None:
-            statement = select(Entity).where(
-                Entity.definition == name_or_entity.definition
-            )
+            statement = select(Entity).where(Entity.definition == target.definition)
 
         else:
             args_hashed = key.statement_key(
-                name_or_entity.id,
+                target.id,
                 [argument.id for argument in arguments],
             )
 
             statement = (
                 select(Entity)
-                .where(Entity.relation_type_id == name_or_entity.id)
+                .where(Entity.relation_type_id == target.id)
                 .where(Entity.arguments_hash == args_hashed)
             )
 
         entity = session.exec(statement).first()
 
         if check and entity is None:
-            raise EntityNotFoundError(f"Entity {name_or_entity} not found")
+            raise EntityNotFoundError(f"Entity {target} not found")
 
         return entity
 
 
-def create_entity(entity: Entity) -> Entity:
+def create_entity(entity: Entity | str | float) -> Entity:
     with get_session() as session:
         exists = get_entity(entity, check=False)
         if exists:
             return exists
+
+        entity = (
+            entity
+            if isinstance(entity, Entity)
+            else Entity(value=entity, type=Type.number)
+            if isinstance(entity, (float, int))
+            else Entity(name=entity, definition=entity, type=Type.str)
+        )
 
         session.add(entity)
         session.commit()
@@ -100,7 +119,7 @@ def create_relation_type(relation_type: Entity) -> Entity:
         is_ = get_entity("is")
         relation = get_entity("relation")
 
-        relate(
+        f(
             relation_type=is_,
             arguments=[relation_type, relation],
         )
@@ -111,7 +130,7 @@ def create_relation_type(relation_type: Entity) -> Entity:
         return relation_type
 
 
-def relate(relation_type: Entity, arguments: list[Entity]) -> Entity:
+def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
     if not arguments:
         raise ValueError("a statement needs at least one argument")
 
@@ -127,6 +146,7 @@ def relate(relation_type: Entity, arguments: list[Entity]) -> Entity:
         relation = Entity(
             relation_type_id=relation_type.id,
             arguments_hash=args_hashed,
+            type=Type.relationship,
         )
 
         session.add(relation)
@@ -148,14 +168,27 @@ def relate(relation_type: Entity, arguments: list[Entity]) -> Entity:
 
 def get_parameters(relation: Entity):
     parameters = get_entity("parameters")
+    get_entity(parameters, [relation])
+
+
+def init_params():
+    parameters = get_entity("parameters")
+    entity = get_entity("entity")
+    f(parameters, [entity])
+
+
+def set_parameters(relation: Entity, parameters: list[Entity]):
+    parameters_relation = get_entity("parameters")
+    f(parameters_relation, [*parameters, relation])
+    # params(entity) -> list[entity_params]
 
 
 def relate_args(relation_type: Entity, params: list[Entity], arguments: list[Entity]):
     if len(params) != len(arguments):
         raise Exception("Param len != arguments len", params, arguments)
 
-    relation = relate(relation_type, arguments)
+    relation = f(relation_type, arguments)
 
     for i, argument in enumerate(arguments):
         parameter: Entity = params[i]
-        relate(relation, [parameter, argument])
+        f(relation, [parameter, argument])

@@ -16,7 +16,8 @@
 
   <nav class="tabs" id="tabs" aria-label="views">
     <button class="tab" data-view="statements">statements<span class="n" id="nStatements">0</span></button>
-    <button class="tab" data-view="things">things<span class="n" id="nEntities">0</span></button>
+    <button class="tab" data-view="relations">relations<span class="n" id="nRelations">0</span></button>
+    <button class="tab" data-view="things">things<span class="n" id="nThings">0</span></button>
     <button class="tab" data-view="gaps">gaps<span class="n" id="nIssues">0</span></button>
   </nav>
 
@@ -27,7 +28,7 @@
 
   <button class="btn" id="modeBtn" aria-pressed="true" title="draw a statement as a function of its named arguments, or as a plain call">f(name: x)</button>
 
-  <button class="btn primary" id="newBtn">＋ new</button>
+  <button class="btn primary" id="newBtn">＋ state a relation</button>
 </header>
 
 <main class="main">
@@ -45,30 +46,85 @@
   </section>
 </main>
 
+<!-- state a relation: verb, its arguments, and what each is called -->
+<dialog id="composer" class="dlg wide">
+  <form method="dialog" id="composeForm">
+    <h2>state a relation</h2>
+
+    <label class="field">
+      <span>verb — any thing can be one</span>
+      <input id="composeVerb" list="verbList" autocomplete="off" spellcheck="false" placeholder="has_attribute, chemical_reaction, is" />
+    </label>
+    <p class="hint" id="composeVerbHint"></p>
+
+    <div class="field">
+      <span>arguments — things or statements, and what each one is called</span>
+      <div id="composeSlots" class="slot-edit-rows"></div>
+      <button type="button" class="btn tiny" id="composeAddSlot">＋ argument</button>
+    </div>
+
+    <div class="composed" id="composePreview"></div>
+    <p class="dlg-note" id="composeNote"></p>
+
+    <div class="dlg-actions">
+      <button class="btn" value="cancel" formnovalidate>cancel</button>
+      <button class="btn primary" value="ok" id="composeOk">state it</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- a chemical reaction: reactants and products, built as nested statements -->
+<dialog id="reactionDialog" class="dlg wide">
+  <form method="dialog" id="reactionForm">
+    <h2>chemical reaction</h2>
+    <p class="hint">Each substance becomes <span class="verb">chemical</span>(<span class="ent">H2O</span>). The reactants go inside <span class="verb">input</span>, the products inside <span class="verb">output</span>, and those two are the arguments of <span class="verb">chemical_reaction</span>.</p>
+
+    <div class="field">
+      <span>reactants</span>
+      <div id="reactants" class="slot-edit-rows"></div>
+      <button type="button" class="btn tiny" id="addReactant">＋ reactant</button>
+    </div>
+
+    <div class="field">
+      <span>products</span>
+      <div id="products" class="slot-edit-rows"></div>
+      <button type="button" class="btn tiny" id="addProduct">＋ product</button>
+    </div>
+
+    <div class="field">
+      <span>condition — optional, e.g. temperature 293.15</span>
+      <div class="slot-edit">
+        <input id="condVerb" list="verbList" autocomplete="off" spellcheck="false" placeholder="temperature" />
+        <span class="colon">: </span>
+        <input id="condValue" list="valueList" autocomplete="off" spellcheck="false" placeholder="293.15" />
+        <span></span>
+      </div>
+    </div>
+
+    <div class="composed" id="reactionPreview"></div>
+    <p class="dlg-note" id="reactionNote"></p>
+
+    <div class="dlg-actions">
+      <button class="btn" value="cancel" formnovalidate>cancel</button>
+      <button class="btn primary" value="ok">build it</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- new thing: a name, a definition, and nothing else -->
 <dialog id="newDialog" class="dlg">
   <form method="dialog" id="newForm">
-    <h2>new <span id="newKind">thing</span></h2>
+    <h2>new thing</h2>
 
-    <label class="field" id="newNameField">
+    <label class="field">
       <span>name</span>
-      <input id="newName" autocomplete="off" spellcheck="false" placeholder="Sweden, country, is" />
+      <input id="newName" autocomplete="off" spellcheck="false" placeholder="H2O, reactant, country" />
     </label>
 
-    <label class="field" id="newDefField">
-      <span>definition</span>
-      <textarea id="newDef" rows="3" placeholder="what the name means, so it can be applied the same way twice"></textarea>
+    <label class="field">
+      <span>definition — what the name means, so it can be applied the same way twice</span>
+      <textarea id="newDef" rows="3" placeholder="water"></textarea>
     </label>
-
-    <label class="field" id="newTypeField" hidden>
-      <span>verb</span>
-      <select id="newType"></select>
-    </label>
-
-    <div class="field" id="newArgsField" hidden>
-      <span>arguments — things or statements. the set is what identifies it</span>
-      <div id="newArgs" class="argrows"></div>
-      <button type="button" class="btn tiny" id="newArgAdd">＋ argument</button>
-    </div>
 
     <p class="dlg-note" id="newNote"></p>
     <div class="dlg-actions">
@@ -77,6 +133,10 @@
     </div>
   </form>
 </dialog>
+
+<datalist id="verbList"></datalist>
+<datalist id="valueList"></datalist>
+<datalist id="roleList"></datalist>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 

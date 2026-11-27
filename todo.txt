@@ -1,0 +1,11 @@
+model a chemistry equation ✅
+Add numbers as entities ✅
+
+represent and compare 2 countries
+Validation of a type
+
+assumptions
+values
+# Model some legal cases/assumptions, 
+Make 
+Make a dataset and validate weather the whole dataset is correct or not

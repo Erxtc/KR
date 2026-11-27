@@ -12,6 +12,7 @@ is_ = Entity(
 
 entities = [
     Entity(name="Entity", definition="Entity"),
+    Entity(name="properties", definition="Properties"),
     Entity(name="NS", definition="Dutch railway company"),
     Entity(name="Sweden", definition="Country in Northern Europe"),
     Entity(name="FC Barcelona", definition="Football club"),
@@ -23,6 +24,9 @@ entities = [
     Entity(name="parameter", definition="parameter"),
     Entity(name="relation_args", definition="relation arguments"),
     Entity(name="attribute", definition="attribute"),
+    Entity(name="chemical", definition="chemical"),
+    Entity(name="input", definition="input"),
+    Entity(name="output", definition="output"),
     is_,
 ]
 
@@ -31,6 +35,10 @@ relation_types = [
     Entity(
         name="has_value",
         definition="An entity or variable has a particular value",
+    ),
+    Entity(
+        name="chemical_reaction",
+        definition="A chemical reaction",
     ),
     Entity(
         name="has",

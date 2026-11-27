@@ -23,7 +23,7 @@ const S = {
   dialog: "thing", // what the new-thing dialog is currently making
 };
 
-const VIEWS = ["statements", "things", "gaps"];
+const VIEWS = ["statements", "relations", "things", "gaps"];
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
@@ -52,10 +52,15 @@ async function mutate(op, body = {}) {
 
 const things = () => S.data.things;
 const statements = () => S.data.statements;
+const verbs = () =>
+  things()
+    .filter((e) => e.verbs)
+    .sort((a, b) => b.verbs - a.verbs || a.name.localeCompare(b.name));
 const thingById = (id) => things().find((e) => e.id === id);
 const statementById = (id) => statements().find((s) => s.id === id);
 const statementsWith = (id) => statements().filter((s) => s.args.some((a) => a.id === id));
 const statementsOf = (id) => statements().filter((s) => s.verb_id === id);
+const sigOfThing = (id) => (S.data.signatures || {})[id] || null;
 
 /* ---------- a statement: verb(argument, argument) ---------- */
 
@@ -63,21 +68,32 @@ function link(id, name, cls) {
   return `<a class="${cls}" href="#/thing/${id}">${esc(name)}</a>`;
 }
 
-function argHTML(a) {
+/** How deep to expand a statement that is an argument of another one. */
+const NEST = 3;
+
+function argHTML(a, depth = 0) {
   if (a.kind === "gone") {
     // the row it named is no longer in the entity table; the argument is still here
     return `<span class="gone" title="id ${esc(a.id)} is gone">?${esc(a.id.slice(-6))}</span>`;
   }
   if (a.kind === "statement") {
-    // an argument that is itself a claim: a row like any other, pointed at twice
-    return `<a class="stmtref" href="#/statement/${a.id}" title="a statement, used as an argument">${esc(a.label)}</a>`;
+    // an argument that is itself a claim: read it as the claim, not as a pointer to one
+    const inner = depth < NEST ? statementById(a.id) : null;
+    if (!inner) {
+      return `<a class="stmtref" href="#/statement/${a.id}" title="a statement, used as an argument">${esc(a.label)}</a>`;
+    }
+    // no anchor around it: the links inside are the way into it
+    return `<span class="stmtref nested" title="a statement, used as an argument">${stmtHTML(inner, depth + 1)}</span>`;
   }
   return link(a.id, a.name, "ent");
 }
 
 function verbHTML(s) {
   if (s.verb_kind === "statement") {
-    return `<a class="stmtref" href="#/statement/${s.verb_id}" title="a statement, used as a verb">${esc(s.verb)}</a>`;
+    const inner = statementById(s.verb_id);
+    return inner
+      ? `<span class="stmtref nested" title="a statement, used as a verb">${plainHTML(inner, NEST)}</span>`
+      : `<span class="gone" title="this verb is a statement that is gone">${esc(s.verb)}</span>`;
   }
   if (s.verb_kind === "gone") return `<span class="gone" title="this verb is gone">${esc(s.verb)}</span>`;
   return link(s.verb_id, s.verb, "verb");
@@ -85,7 +101,7 @@ function verbHTML(s) {
 
 /** The argument names the file declares for this statement's verb, if any. */
 function sigOf(s) {
-  return (S.data.signatures || {})[s.verb_id] || null;
+  return sigOfThing(s.verb_id);
 }
 
 /** A name the file gives to an argument that this statement does not hold. */
@@ -99,25 +115,25 @@ function misfit(s) {
 }
 
 /** verb(argument, argument) - the row as the table holds it. */
-function plainHTML(s) {
-  const args = s.args.map(argHTML).join(`<span class="comma">, </span>`);
+function plainHTML(s, depth = 0) {
+  const args = s.args.map((a) => argHTML(a, depth)).join(`<span class="comma">, </span>`);
   return `${verbHTML(s)}<span class="paren">(</span>${args}<span class="paren">)</span>`;
 }
 
 /** verb(name: argument, name: argument) - the row read as a function of its arguments. */
-function callHTML(s) {
+function callHTML(s, depth = 0) {
   const sig = sigOf(s);
   const parts = s.args.map((a, i) => {
     const key = a.role
       ? `<span class="kw">${esc(a.role)}</span>`
       : `<span class="kw off" title="${sig ? "the declaration does not name this position" : "this verb's arguments are not declared"}">#${i + 1}</span>`;
-    return `${key}<span class="colon">: </span>${argHTML(a)}`;
+    return `${key}<span class="colon">: </span>${argHTML(a, depth)}`;
   });
   return `${verbHTML(s)}<span class="paren">(</span>${parts.join(`<span class="comma">, </span>`)}<span class="paren">)</span>`;
 }
 
-function stmtHTML(s) {
-  return S.mode === "call" ? callHTML(s) : plainHTML(s);
+function stmtHTML(s, depth = 0) {
+  return S.mode === "call" ? callHTML(s, depth) : plainHTML(s, depth);
 }
 
 /** The one-line summary under a statement: how much is wrong with it, in order of severity. */
@@ -149,7 +165,12 @@ function parseHash() {
   const [kind, id] = location.hash.replace(/^#\/?/, "").split("/");
   if (kind === "thing" && id) {
     S.view = "things";
-    S.sel = { kind, id };
+    S.sel = { kind: "thing", id };
+    return;
+  }
+  if (kind === "verb" && id) {
+    S.view = "relations";
+    S.sel = { kind: "thing", id };
     return;
   }
   if (kind === "statement" && id) {
@@ -175,7 +196,8 @@ function go(kind, id) {
 function renderChrome() {
   const d = S.data;
   $("#nStatements").textContent = d.counts.statements;
-  $("#nEntities").textContent = d.counts.things;
+  $("#nRelations").textContent = verbs().length;
+  $("#nThings").textContent = d.counts.things;
   $("#nIssues").textContent = d.issues.length;
   $("#nIssues").classList.toggle("warn", d.issues.some((i) => i.level === "warn"));
 
@@ -188,6 +210,9 @@ function renderChrome() {
   mode.setAttribute("aria-pressed", String(S.mode === "call"));
   mode.title =
     S.mode === "call" ? "drawn as a function of its named arguments — click for the plain call" : "drawn as a plain call — click for named arguments";
+
+  const composing = S.view === "statements" || S.view === "relations";
+  $("#newBtn").textContent = composing ? "＋ state a relation" : "＋ new thing";
 
   const n = d.counts;
   $("#sideFoot").innerHTML =
@@ -211,6 +236,22 @@ function rows() {
     return issueRows()
       .filter((r) => hit(r.title, r.meta))
       .map((r) => ({ id: r.id, title: r.title, meta: r.meta, level: r.issue.level }));
+  }
+  if (S.view === "relations") {
+    return verbs()
+      .filter((e) => hit(e.name, e.definition))
+      .map((e) => {
+        const sig = sigOfThing(e.id);
+        const mine = statementsOf(e.id);
+        const bad = mine.filter(stmtWarn).length;
+        return {
+          id: e.id,
+          title: e.name,
+          meta: `${sig ? `(${sig.roles.join(", ")})` : "no declared arguments"} · ${mine.length} statement${mine.length === 1 ? "" : "s"}`,
+          tag: bad ? `${bad} odd` : "",
+          warn: bad > 0,
+        };
+      });
   }
   if (S.view === "things") {
     return things()
@@ -318,6 +359,33 @@ function thingsHTML() {
   )}`;
 }
 
+function relationsHTML() {
+  const list = verbs();
+  const cards = list
+    .map((e) => {
+      const sig = sigOfThing(e.id);
+      const mine = statementsOf(e.id);
+      const bad = mine.filter(stmtWarn).length;
+      return `<div class="relcard${bad ? " gap-warn" : ""}">
+        <div class="topline">${link(e.id, e.name, "nm")}<span class="sig">${sig ? `(${esc(sig.roles.join(", "))})` : "(#1, #2, …)"}</span></div>
+        <div class="sub${bad ? " warn" : ""}">${mine.length} statement${mine.length === 1 ? "" : "s"}${bad ? ` · ${bad} odd` : ""}</div>
+        <div class="acts"><button class="btn tiny" data-act="compose" data-id="${e.id}">＋ state one</button></div>
+      </div>`;
+    })
+    .join("");
+  const reaction = things().find((e) => e.name === "chemical_reaction");
+  return `
+  <div class="crumb">relations</div>
+  <h1>${list.length} kinds of relation</h1>
+  <p class="definition">A relation is a statement; its kind is the verb. Anything in the file can be a verb, and the file can say what a verb's arguments are called. Start one here — it is filled in with the kind you pick.
+    ${reaction ? `<br>A <span class="ent">chemical_reaction</span> is a shape worth building in one go: <span class="verb">input</span>(…reactants) and <span class="verb">output</span>(…products) as its two arguments.` : ""}</p>
+  <div class="addline">
+    <button class="btn primary" data-act="compose">＋ state a relation</button>
+    ${reaction ? `<button class="btn" data-act="reaction" data-id="${reaction.id}">＋ chemical reaction</button>` : ""}
+  </div>
+  ${section("kinds in use", list.length, list.length ? `<div class="relcards">${cards}</div>` : `<div class="sect note">Nothing is used as a verb yet.</div>`)}`;
+}
+
 function statementHTML(s) {
   const verb = s.verb_kind === "thing" ? thingById(s.verb_id) : null;
   const named = statementsWith(s.id);
@@ -397,10 +465,11 @@ function thingHTML(e) {
     list.length ? `<div class="stmts">${list.map(stmtCard).join("")}</div>` : `<div class="sect note">${esc(empty)}</div>`;
 
   return `
-  <div class="crumb">thing</div>
+  <div class="crumb">${asVerb.length ? "relation · a thing used as a verb" : "thing"}</div>
   <div class="head">
     <div class="grow"><h1>${esc(e.name)}</h1></div>
     <div class="head-actions">
+      ${asVerb.length ? `<button class="btn" data-act="compose" data-id="${e.id}">＋ state one</button>` : ""}
       <button class="btn danger" data-act="del-thing" data-id="${e.id}">delete</button>
     </div>
   </div>
@@ -485,21 +554,13 @@ function detailHTML() {
     if (e) return thingHTML(e);
   }
   if (S.sel?.kind === "issue") return issueHTML(Number(S.sel.id));
+  if (S.view === "relations") return relationsHTML();
   if (S.view === "gaps") return gapsHTML();
   if (S.view === "things") return thingsHTML();
   return overviewHTML();
 }
 
 /* ---------- one render ---------- */
-
-function render() {
-  renderChrome();
-  renderList();
-  $("#detail").innerHTML = detailHTML();
-  $("#detail").scrollTop = 0;
-}
-
-/* ---------- writing ---------- */
 
 function toast(message, bad = false) {
   const el = $("#toast");
@@ -510,82 +571,343 @@ function toast(message, bad = false) {
   toast.timer = setTimeout(() => el.classList.remove("show"), 3200);
 }
 
-function thingOptions(selected = "", withStatements = false) {
-  const byName = (a, b) => a.name.localeCompare(b.name);
-  const thingOptions = things()
-    .slice()
-    .sort((a, b) => (b.verbs > 0) - (a.verbs > 0) || byName(a, b))
-    .map((e) => `<option value="${e.id}"${e.id === selected ? " selected" : ""}>${esc(e.name)}${e.verbs ? " · verb" : ""}</option>`)
-    .join("");
-  if (!withStatements) return thingOptions;
-  // a statement is a row like any other, so it can be an argument too
-  const statementOptions = statements()
-    .map((s) => `<option value="${s.id}"${s.id === selected ? " selected" : ""}>${esc(s.label)}</option>`)
-    .join("");
-  return (
-    `<optgroup label="things">${thingOptions}</optgroup>` +
-    `<optgroup label="statements">${statementOptions}</optgroup>`
-  );
+function render() {
+  renderChrome();
+  renderList();
+  $("#detail").innerHTML = detailHTML();
+  $("#detail").scrollTop = 0;
 }
 
-function argRow() {
+/* ---------- composing a relation ---------- */
+
+const sameSet = (a, b) => a.length === b.length && [...a].sort().join("|") === [...b].sort().join("|");
+const roleVerbId = () => (things().find((t) => t.name === (S.data.role_verbs || ["relation_args"])[0]) || {}).id;
+const byName = (text) => things().find((t) => t.name.toLowerCase() === String(text).trim().toLowerCase());
+const bySentence = (text) => statements().find((s) => s.label.toLowerCase() === String(text).trim().toLowerCase());
+
+function resolveValue(text) {
+  const t = String(text).trim();
+  if (!t) return null;
+  const named = things().filter((e) => e.name.toLowerCase() === t.toLowerCase());
+  if (named.length === 1) return named[0];
+  if (named.length > 1) return { error: `${named.length} things are named "${t}"` };
+  const said = statements().filter((s) => s.label.toLowerCase() === t.toLowerCase());
+  if (said.length === 1) return said[0];
+  return { error: `nothing is named "${t}"` };
+}
+
+function fillLists() {
+  const hint = (e) => (e.verbs ? " · verb" : "");
+  $("#verbList").innerHTML = things()
+    .slice()
+    .sort((a, b) => (b.verbs > 0) - (a.verbs > 0) || a.name.localeCompare(b.name))
+    .map((e) => `<option value="${esc(e.name)}">${esc(e.definition)}${hint(e)}</option>`)
+    .join("");
+  $("#valueList").innerHTML =
+    things()
+      .map((e) => `<option value="${esc(e.name)}">${esc(e.definition)}</option>`)
+      .join("") +
+    statements()
+      .map((s) => `<option value="${esc(s.label)}">a statement</option>`)
+      .join("");
+  $("#roleList").innerHTML = things()
+    .map((e) => `<option value="${esc(e.name)}">${esc(e.definition)}</option>`)
+    .join("");
+}
+
+function slotRow(role = "", value = "") {
   const row = document.createElement("div");
-  row.className = "argrow";
-  row.innerHTML = `<select class="arg">${thingOptions("", true)}</select><button type="button" class="btn ghost x" aria-label="remove">×</button>`;
-  row.querySelector(".x").addEventListener("click", () => row.remove());
+  row.className = "slot-edit";
+  row.innerHTML = `
+    <input class="role" list="roleList" autocomplete="off" spellcheck="false" placeholder="name" value="${esc(role)}" />
+    <span class="colon">: </span>
+    <input class="value" list="valueList" autocomplete="off" spellcheck="false" placeholder="a thing or a statement" value="${esc(value)}" />
+    <button type="button" class="btn ghost tiny x" aria-label="remove">×</button>`;
+  row.querySelector(".x").addEventListener("click", () => {
+    row.remove();
+    composePreview();
+  });
   return row;
 }
 
-function openDialog(mode) {
-  const dialog = $("#newDialog");
-  S.dialog = mode;
-  $("#newKind").textContent = mode;
-  $("#newNote").textContent = "";
-  $("#newName").value = "";
-  $("#newDef").value = "";
-  $("#newType").innerHTML = thingOptions();
-  $("#newArgs").innerHTML = "";
-  $("#newArgs").appendChild(argRow());
-
-  const isStatement = mode === "statement";
-  $("#newNameField").hidden = isStatement;
-  $("#newDefField").hidden = isStatement;
-  $("#newTypeField").hidden = !isStatement;
-  $("#newArgsField").hidden = !isStatement;
-  $("#newOk").textContent = isStatement ? "write" : "create";
-  dialog.returnValue = "";
-  dialog.showModal();
-  (isStatement ? $("#newType") : $("#newName")).focus();
+function composeState() {
+  const verbText = $("#composeVerb").value.trim();
+  const verb = verbText ? byName(verbText) : null;
+  const sig = verb ? (S.data.signatures || {})[verb.id] : null;
+  const rows = [...document.querySelectorAll("#composeSlots .slot-edit")].map((row) => {
+    const roleText = row.querySelector(".role").value.trim();
+    const valueText = row.querySelector(".value").value.trim();
+    return { row, roleText, valueText, value: valueText ? resolveValue(valueText) : null };
+  });
+  return { verbText, verb, sig, rows };
 }
 
-async function createFromDialog() {
-  const mode = S.dialog;
+function composePreview() {
+  const st = composeState();
+  const verb = st.verb
+    ? `<span class="verb">${esc(st.verb.name)}</span>`
+    : st.verbText
+      ? `<span class="gone">${esc(st.verbText)}</span>`
+      : `<span class="kw off">(verb)</span>`;
+
+  const parts = st.rows.map((r, i) => {
+    const role = r.roleText || (st.sig && st.sig.roles[i]) || null;
+    const key = role
+      ? `<span class="kw">${esc(role)}</span>`
+      : `<span class="kw off" title="no name reaches this position">#${i + 1}</span>`;
+    let value;
+    if (!r.valueText) value = `<span class="kw off">?</span>`;
+    else if (r.value && !r.value.error) value = `<span class="ent">${esc(r.value.name || r.value.label)}</span>`;
+    else value = `<span class="gone">${esc(r.valueText)}</span>`;
+    return `${key}<span class="colon">: </span>${value}`;
+  });
+
+  $("#composePreview").innerHTML = `${verb}<span class="paren">(</span>${parts.join(`<span class="comma">, </span>`)}<span class="paren">)</span>`;
+
+  // what the verb declares, and whether this is already in the file
+  const notes = [];
+  if (st.verb) {
+    notes.push(
+      st.sig
+        ? `${esc(st.verb.name)} is declared to take (${esc(st.sig.roles.join(", "))})`
+        : `nothing declares what ${esc(st.verb.name)}'s arguments are called`
+    );
+  }
+  const bad = st.rows.filter((r) => r.valueText && (!r.value || r.value.error));
+  const ready = st.verb && st.rows.length && !bad.length && st.rows.every((r) => r.value);
+  const existing =
+    ready &&
+    statements().find((s) => s.verb_id === st.verb.id && sameSet(s.args.map((a) => a.id), st.rows.map((r) => r.value.id)));
+
+  let status;
+  if (!st.verb) status = st.verbText ? `nothing is named "${esc(st.verbText)}"` : "pick a verb";
+  else if (!st.rows.length) status = "an argument or two, then";
+  else if (bad.length) status = esc(bad[0].value?.error || bad[0].valueText);
+  else if (existing) status = `<span class="warn-text">already stated</span> — ${esc(existing.label)}`;
+  else status = "not in the file yet";
+  notes.push(status);
+
+  $("#composeVerbHint").innerHTML = notes.join(" · ");
+  $("#composeNote").innerHTML = "";
+  $("#composeOk").textContent = existing ? "open it" : "state it";
+  return { st, existing };
+}
+
+function openComposer(presetVerbId = null) {
+  fillLists();
+  const preset = presetVerbId ? thingById(presetVerbId) : null;
+  $("#composeVerb").value = preset ? preset.name : "";
+  $("#composeSlots").innerHTML = "";
+  const sig = preset ? (S.data.signatures || {})[preset.id] : null;
+  const count = sig ? sig.roles.length : 2;
+  for (let i = 0; i < Math.max(1, count); i += 1) {
+    $("#composeSlots").appendChild(slotRow(sig ? sig.roles[i] : ""));
+  }
+  composePreview();
+  const dialog = $("#composer");
+  dialog.returnValue = "";
+  // not modal: a thing can be created from inside it without losing what is typed
+  if (!dialog.open) dialog.show();
+  $("#composeVerb").focus();
+}
+
+async function composeSubmit() {
+  const { st, existing } = composePreview();
   try {
-    if (mode === "statement") {
-      const verb = $("#newType").value;
-      const args = [...document.querySelectorAll("#newArgs .argrow .arg")].map((s) => s.value);
-      if (!verb) throw new Error("pick a verb");
-      if (!args.length) throw new Error("a statement needs at least one argument");
-      const want = [verb, ...args].sort().join("|");
-      await mutate("statement.create", { verb_id: verb, args });
-      const made = statements().find((s) => [s.verb_id, ...s.args.map((a) => a.id)].sort().join("|") === want);
-      if (made) go("statement", made.id);
-      toast("written");
-    } else {
-      const name = $("#newName").value.trim();
-      const definition = $("#newDef").value.trim();
-      if (!name) throw new Error("a name is required");
-      if (!definition) throw new Error("a definition is required - it is what identifies it");
-      await mutate("entity.create", { name, definition });
-      const made = things().find((e) => e.definition.trim().toLowerCase() === definition.toLowerCase());
-      if (made) go("thing", made.id);
-      toast("created");
+    if (!st.verb) throw new Error(st.verbText ? `nothing is named "${st.verbText}"` : "pick a verb");
+    if (!st.rows.length) throw new Error("a relation needs at least one argument");
+    const missing = st.rows.find((r) => !r.value || r.value.error);
+    if (missing) throw new Error(missing.value?.error || `nothing is named "${missing.valueText}"`);
+    if (existing) {
+      go("statement", existing.id);
+      $("#composer").close();
+      return;
     }
+
+    const args = st.rows.map((r) => r.value.id);
+    await mutate("statement.create", { verb_id: st.verb.id, args });
+    const made = statements().find((s) => s.verb_id === st.verb.id && sameSet(s.args.map((a) => a.id), args));
+
+    // a name the declaration does not already give this position, for this one statement
+    let named = 0;
+    const roleVerb = roleVerbId();
+    if (made && roleVerb) {
+      for (let i = 0; i < st.rows.length; i += 1) {
+        const typed = st.rows[i].roleText;
+        if (!typed) continue;
+        const declared = st.sig && st.sig.roles[i];
+        if (declared && declared.toLowerCase() === typed.toLowerCase()) continue;
+        const role = byName(typed);
+        if (!role) continue; // a name that is not a thing cannot be a name
+        await mutate("statement.create", { verb_id: roleVerb, args: [made.id, role.id, args[i]] });
+        named += 1;
+      }
+    }
+    $("#composer").close();
+    if (made) go("statement", made.id);
+    toast(named ? `stated, and named ${named} argument${named === 1 ? "" : "s"}` : "stated");
+    render();
+  } catch (err) {
+    $("#composeNote").textContent = err.message;
+    if (!$("#composer").open) $("#composer").show();
+  }
+}
+
+/* ---------- one new thing ---------- */
+
+function openThingDialog(name = "") {
+  const dialog = $("#newDialog");
+  $("#newNote").textContent = "";
+  $("#newName").value = name;
+  $("#newDef").value = "";
+  dialog.returnValue = "";
+  dialog.showModal();
+  $("#newDef").focus();
+}
+
+async function createThing() {
+  try {
+    const name = $("#newName").value.trim();
+    const definition = $("#newDef").value.trim();
+    if (!name) throw new Error("a name is required");
+    if (!definition) throw new Error("a definition is required - it is what identifies it");
+    await mutate("entity.create", { name, definition });
+    const made = things().find((e) => e.definition.trim().toLowerCase() === definition.toLowerCase());
+    $("#newDialog").close();
+    fillLists();
+    if (made && S.pendingValue) {
+      S.pendingValue.value = made.name;
+      S.pendingValue = null;
+      composePreview();
+    } else if (made) {
+      go("thing", made.id);
+    }
+    toast("created");
     render();
   } catch (err) {
     $("#newNote").textContent = err.message;
-    // the form closes on submit; a refusal has to put it back so the message is visible
     if (!$("#newDialog").open) $("#newDialog").showModal();
+  }
+}
+
+/* ---------- a chemical reaction ----------
+ *
+ *   chemical_reaction( input( chemical(H2O), chemical(H3O), temperature(293.15) ),
+ *                      output( chemical(H5O) ) )
+ *
+ * The shape is a convention, like the role verbs: nothing declares it, the file just
+ * says it. This builds exactly that, and every piece is idempotent, so running it on a
+ * reaction that already exists states nothing new.
+ */
+
+function reactionRow(value = "") {
+  const row = document.createElement("div");
+  row.className = "slot-edit solo";
+  row.innerHTML = `<input class="value" list="valueList" autocomplete="off" spellcheck="false" placeholder="H2O" value="${esc(value)}" />
+    <button type="button" class="btn ghost tiny x" aria-label="remove">×</button>`;
+  row.querySelector(".x").addEventListener("click", () => {
+    row.remove();
+    reactionPreview();
+  });
+  return row;
+}
+
+function openReaction() {
+  fillLists();
+  $("#reactants").innerHTML = "";
+  $("#products").innerHTML = "";
+  $("#reactants").appendChild(reactionRow());
+  $("#products").appendChild(reactionRow());
+  $("#condVerb").value = "";
+  $("#condValue").value = "";
+  $("#reactionNote").textContent = "";
+  reactionPreview();
+  const dialog = $("#reactionDialog");
+  dialog.returnValue = "";
+  if (!dialog.open) dialog.show();
+}
+
+const reactionInputs = (sel) =>
+  [...document.querySelectorAll(`${sel} .slot-edit .value`)].map((i) => i.value.trim()).filter(Boolean);
+
+function reactionPreview() {
+  const reactants = reactionInputs("#reactants");
+  const products = reactionInputs("#products");
+  const condVerb = $("#condVerb").value.trim();
+  const condValue = $("#condValue").value.trim();
+  const inner = [
+    ...reactants.map((n) => `chemical(${n})`),
+    condVerb && condValue ? `${condVerb}(${condValue})` : "",
+  ].filter(Boolean);
+  const text =
+    `chemical_reaction(` +
+    `input(${inner.join(", ") || "…"}), ` +
+    `output(${products.map((n) => `chemical(${n})`).join(", ") || "…"})` +
+    `)`;
+  $("#reactionPreview").textContent = text;
+  $("#reactionNote").textContent =
+    `not in the file yet — ${reactants.length} reactant${reactants.length === 1 ? "" : "s"}, ${products.length} product${
+      products.length === 1 ? "" : "s"
+    }${condVerb && condValue ? ", one condition" : ""}`;
+}
+
+async function buildReaction() {
+  const created = [];
+  const reactants = reactionInputs("#reactants");
+  const products = reactionInputs("#products");
+  const condVerb = $("#condVerb").value.trim();
+  const condValue = $("#condValue").value.trim();
+
+  async function thingNamed(name) {
+    const found = byName(name);
+    if (found) return found;
+    await mutate("entity.create", { name, definition: name });
+    const made = things().find((e) => e.name.toLowerCase() === name.toLowerCase());
+    if (!made) throw new Error(`could not add ${name}`);
+    created.push(name);
+    return made;
+  }
+
+  async function statementWith(verbName, args) {
+    if (!args.length) throw new Error(`${verbName} needs an argument`);
+    const verb = await thingNamed(verbName);
+    await mutate("statement.create", { verb_id: verb.id, args });
+    const made = statements().find((s) => s.verb_id === verb.id && sameSet(s.args.map((a) => a.id), args));
+    if (!made) throw new Error(`could not state ${verbName}`);
+    return made;
+  }
+
+  try {
+    if (!reactants.length) throw new Error("a reaction needs at least one reactant");
+    if (!products.length) throw new Error("a reaction needs at least one product");
+
+    const chemicals = [];
+    for (const name of reactants) {
+      const thing = await thingNamed(name);
+      chemicals.push((await statementWith("chemical", [thing.id])).id);
+    }
+    const inputs = [...chemicals];
+    if (condVerb && condValue) {
+      const thing = await thingNamed(condValue);
+      inputs.push((await statementWith(condVerb, [thing.id])).id);
+    }
+    const input = await statementWith("input", inputs);
+
+    const outputs = [];
+    for (const name of products) {
+      const thing = await thingNamed(name);
+      outputs.push((await statementWith("chemical", [thing.id])).id);
+    }
+    const output = await statementWith("output", outputs);
+
+    const reaction = await statementWith("chemical_reaction", [input.id, output.id]);
+    $("#reactionDialog").close();
+    go("statement", reaction.id);
+    toast(created.length ? `built it, and added ${created.join(", ")}` : "built it");
+    render();
+  } catch (err) {
+    $("#reactionNote").textContent = err.message;
+    if (!$("#reactionDialog").open) $("#reactionDialog").show();
   }
 }
 
@@ -598,7 +920,12 @@ document.addEventListener("click", async (e) => {
     return;
   }
   if (e.target.closest("#newBtn")) {
-    openDialog(S.view === "statements" ? "statement" : "thing");
+    if (S.view === "statements" || S.view === "relations") {
+      const verb = S.view === "relations" && S.sel ? thingById(S.sel.id) : null;
+      openComposer(verb ? verb.id : null);
+    } else {
+      openThingDialog();
+    }
     return;
   }
   if (e.target.closest("#modeBtn")) {
@@ -606,8 +933,26 @@ document.addEventListener("click", async (e) => {
     render();
     return;
   }
-  if (e.target.closest("#newArgAdd")) {
-    $("#newArgs").appendChild(argRow());
+  if (e.target.closest("#composeAddSlot")) {
+    $("#composeSlots").appendChild(slotRow());
+    composePreview();
+    return;
+  }
+  if (e.target.closest("#addReactant")) {
+    $("#reactants").appendChild(reactionRow());
+    reactionPreview();
+    return;
+  }
+  if (e.target.closest("#addProduct")) {
+    $("#products").appendChild(reactionRow());
+    reactionPreview();
+    return;
+  }
+  if (e.target.closest("#composeNewThing")) {
+    const row = e.target.closest(".slot-edit");
+    S.pendingValue = row ? row.querySelector(".value") : null;
+    const typed = row ? row.querySelector(".value").value.trim() : "";
+    openThingDialog(typed);
     return;
   }
   const hit = e.target.closest("[data-act]");
@@ -619,9 +964,14 @@ document.addEventListener("click", async (e) => {
   try {
     if (act === "open-row") {
       if (S.view === "gaps") go("issue", id);
-      else go(S.view === "things" ? "thing" : "statement", id);
+      else if (S.view === "relations") go("verb", id);
+      else if (S.view === "things") go("thing", id);
+      else go("statement", id);
     } else if (act === "open-statement") go("statement", id);
     else if (act === "open-issue") go("issue", id);
+    else if (act === "compose") openComposer(id || null);
+    else if (act === "reaction") openReaction();
+    else if (act === "new-thing") openThingDialog();
     else if (act === "save-thing") {
       const entity = thingById(id);
       await mutate("entity.update", {
@@ -653,17 +1003,18 @@ document.addEventListener("click", async (e) => {
   }
 });
 
+document.addEventListener("input", (e) => {
+  if (e.target.closest("#composer")) composePreview();
+  if (e.target.closest("#reactionDialog")) reactionPreview();
+});
+
 document.addEventListener("keydown", (e) => {
   if (e.key === "/" && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
     e.preventDefault();
     $("#q").focus();
   }
-  if (e.key === "Enter" && document.activeElement.id === "q") {
-    const first = document.querySelector("#list .row");
-    if (first) {
-      S.filter = $("#q").value;
-      first.click();
-    }
+  if (e.key === "Escape" && $("#composer").open && !$("#newDialog").open) {
+    $("#composer").close();
   }
 });
 
@@ -672,18 +1023,25 @@ $("#q").addEventListener("input", (e) => {
   renderList();
 });
 
+$("#composer").addEventListener("close", () => {
+  $("#composeNote").textContent = "";
+});
+
 $("#newDialog").addEventListener("close", (e) => {
-  if (e.target.returnValue === "ok") createFromDialog();
+  if (e.target.returnValue === "ok") createThing();
   else $("#newNote").textContent = "";
 });
 
-$("#newDialog").addEventListener("keydown", (e) => {
-  // enter means create, not cancel, and never inside the definition box
-  if (e.key === "Enter" && e.target.tagName !== "TEXTAREA") {
+for (const form of ["#composeForm", "#newForm", "#reactionForm"]) {
+  $(form).addEventListener("submit", (e) => {
+    // the ok button carries the value; enter submits the form the same way
+    if (e.submitter && e.submitter.value === "cancel") return;
     e.preventDefault();
-    $("#newOk").click();
-  }
-});
+    if (form === "#composeForm") composeSubmit();
+    else if (form === "#reactionForm") buildReaction();
+    else createThing();
+  });
+}
 
 window.addEventListener("hashchange", () => {
   parseHash();
