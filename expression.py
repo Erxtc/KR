@@ -28,8 +28,8 @@ def expression(expression_type: Entity, inputs: list[Entity], outputs: list[Enti
     f(expression_type, [expression_in, expression_out])
 
 
-property_year_2030 = f(property, [f(year, [create_entity(2030)])])
-gdp_year_2030 = f(has_property, [class_gdp, property_year_2030])
+# property_year_2030 = f(property, [f(year, [create_entity(2030)])])
+# gdp_year_2030 = f(has_property, [class_gdp, property_year_2030])
 
 has_property = create_entity("has_property")
 
@@ -37,7 +37,17 @@ has_property = create_entity("has_property")
 def schema(class_: Entity, properties: list[Entity]):
     has_property = create_entity("has_property")
     for property in properties:
-        f(has_property, [property])
+        f(has_property, [class_, property])
+
+
+def set_value(object: Entity, property: Entity, value: Entity):
+    has_value = get_entity("has_value")
+    f(has_value, [object, property, value])
+
+
+def instance_of(class_: Entity):
+    instance_of_f = get_entity("instance_of")
+    return f(instance_of_f, [class_])
 
 
 # expression(chemical_reaction, chemical_input, chemical_output)

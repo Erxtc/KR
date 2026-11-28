@@ -34,6 +34,9 @@ class Entity(SQLModel, table=True):
 
     arguments_hash: str | None = Field(index=True, unique=True, default=None)
 
+    signature: str | None = Field(index=True, default=None)
+    public_key: str | None = Field(index=True, default=None)
+
     __table_args__ = (
         CheckConstraint(
             """

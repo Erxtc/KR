@@ -1,0 +1,15 @@
+Each class has a SQL model attached, or you define your use of certain relationships with their expected argument
+
+Optimize DB so a class that only expects say has_property(class, property), index  0 is always class and property is always property
+Or it could also natively have named multi-positional arguments
+so has_property or instance_of has natively pre-defined pairs
+
+Benchmark PostgreSQL vs Neo4j
+The queries I'd benchmark are:
+1. Find all relationships involving an entity.
+2. Traverse five levels of relationships from an entity.
+3. Find all entities connected through a particular relation type.
+4. Find all observations supporting a particular assertion.
+5. Find causal paths between two variables.
+6. Filter entities by properties and aggregate their values.
+7. Find contradictions and competing assertions.

@@ -1,6 +1,7 @@
 model a chemistry equation ✅
 Add numbers as entities ✅
 
+Queryable
 represent and compare 2 countries
 Validation of a type
 
@@ -9,3 +10,24 @@ values
 # Model some legal cases/assumptions, 
 Make 
 Make a dataset and validate weather the whole dataset is correct or not
+
+
+Insider trade manager, allow people who have ties to companies to request first to make a trade,
+if the trade gets stopped beforehand they can take 50% or smth as a fine
+
+# Python + TS Types
+# Translation to logic proofs
+# Translation to math proofs..?
+# Oracles
+
+
+# Safeguards creating and deleting > 5, wait 1 min
+
+# Market for LLM model engineering
+
+# What if we design it so that, to create an entity it first needs to be linked with an instance of a class (or create a new class for that object)
+# 
+
+Classes need
+f(instance_of, [country, class_entity])
+

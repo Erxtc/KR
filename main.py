@@ -61,7 +61,6 @@ def get_entity(
     check: bool = True,
 ) -> Entity | None:
     with get_session() as session:
-        print("float", target)
         if isinstance(target, str):
             statement = select(Entity).where(Entity.name == target)
 
