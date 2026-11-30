@@ -23,7 +23,7 @@ const S = {
   dialog: "thing", // what the new-thing dialog is currently making
 };
 
-const VIEWS = ["statements", "relations", "things", "gaps"];
+const VIEWS = ["statements", "relations", "classes", "things", "gaps"];
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
@@ -61,6 +61,12 @@ const statementById = (id) => statements().find((s) => s.id === id);
 const statementsWith = (id) => statements().filter((s) => s.args.some((a) => a.id === id));
 const statementsOf = (id) => statements().filter((s) => s.verb_id === id);
 const sigOfThing = (id) => (S.data.signatures || {})[id] || null;
+/** The things in this class, and the verbs that say so. */
+const membersOf = (id) => (S.data.members || {})[id] || [];
+/** The classes this thing is in. */
+const classesOf = (id) => (S.data.classes_of || {})[id] || [];
+/** A class is anything something is in - there is no class table, so this is a filter. */
+const classes = () => things().filter((e) => e.members).sort((a, b) => b.members - a.members || a.name.localeCompare(b.name));
 
 /* ---------- a statement: verb(argument, argument) ---------- */
 
@@ -84,6 +90,10 @@ function argHTML(a, depth = 0) {
     }
     // no anchor around it: the links inside are the way into it
     return `<span class="stmtref nested" title="a statement, used as an argument">${stmtHTML(inner, depth + 1)}</span>`;
+  }
+  if (a.name == null && a.number != null) {
+    // a number is a row too, and it carries the number instead of a name
+    return `<a class="num" href="#/thing/${a.id}" title="a number">${esc(String(a.number))}</a>`;
   }
   return link(a.id, a.name, "ent");
 }
@@ -173,6 +183,11 @@ function parseHash() {
     S.sel = { kind: "thing", id };
     return;
   }
+  if (kind === "class" && id) {
+    S.view = "classes";
+    S.sel = { kind: "thing", id };
+    return;
+  }
   if (kind === "statement" && id) {
     S.view = "statements";
     S.sel = { kind, id };
@@ -197,6 +212,7 @@ function renderChrome() {
   const d = S.data;
   $("#nStatements").textContent = d.counts.statements;
   $("#nRelations").textContent = verbs().length;
+  $("#nClasses").textContent = classes().length;
   $("#nThings").textContent = d.counts.things;
   $("#nIssues").textContent = d.issues.length;
   $("#nIssues").classList.toggle("warn", d.issues.some((i) => i.level === "warn"));
@@ -253,15 +269,31 @@ function rows() {
         };
       });
   }
+  if (S.view === "classes") {
+    return classes()
+      .filter((e) => hit(e.name, e.definition, ...membersOf(e.id).map((m) => m.label)))
+      .map((e) => {
+        const members = membersOf(e.id);
+        return {
+          id: e.id,
+          title: e.name,
+          meta: `${members.length} instance${members.length === 1 ? "" : "s"} · ${members
+            .slice(0, 4)
+            .map((m) => m.label)
+            .join(", ")}${members.length > 4 ? ", …" : ""}`,
+          tag: "",
+        };
+      });
+  }
   if (S.view === "things") {
     return things()
       .filter((e) => hit(e.name, e.definition))
       .map((e) => ({
         id: e.id,
         title: e.name,
-        meta: e.definition || "(no definition)",
-        tag: e.verbs ? `verb ×${e.verbs}` : "",
-        empty: !e.mentions,
+        meta: e.type === "number" ? "a number" : e.definition || "(no definition)",
+        tag: [e.verbs ? `verb ×${e.verbs}` : "", e.members ? `class ×${e.members}` : ""].filter(Boolean).join(" · "),
+        warn: !e.mentions,
       }));
   }
   return statements()
@@ -386,6 +418,33 @@ function relationsHTML() {
   ${section("kinds in use", list.length, list.length ? `<div class="relcards">${cards}</div>` : `<div class="sect note">Nothing is used as a verb yet.</div>`)}`;
 }
 
+function classesHTML() {
+  const list = classes();
+  const cards = list
+    .map((e) => {
+      const members = membersOf(e.id);
+      const chips = members
+        .map(
+          (m) => `<div class="chip plain">
+            ${m.kind === "statement" ? `<a class="stmtref" href="#/statement/${m.id}">${esc(m.label)}</a>` : link(m.id, m.label, "nm")}
+            <div class="sub">${esc(m.verbs.join(" · "))}</div></div>`
+        )
+        .join("");
+      return `<div class="relcard">
+        <div class="topline">${link(e.id, e.name, "nm")}<span class="sig">${members.length}</span></div>
+        <div class="chips">${chips}</div>
+        <div class="acts"><button class="btn tiny" data-act="add-instance" data-id="${e.id}">＋ instance</button></div>
+      </div>`;
+    })
+    .join("");
+  const which = (S.data.membership || ["is"]).join(" / ");
+  return `
+  <div class="crumb">classes</div>
+  <h1>${list.length} classes</h1>
+  <p class="definition">A class is not a table or a type: it is just a thing that other things are in. <span class="verb">${esc(which)}</span> with this thing as the second argument is what puts something in it, so every class here is a thing some statement names, and every instance is a statement that says so.</p>
+  ${section("who is in what", list.length, list.length ? `<div class="relcards">${cards}</div>` : `<div class="sect note">Nothing is in anything yet.</div>`)}`;
+}
+
 function statementHTML(s) {
   const verb = s.verb_kind === "thing" ? thingById(s.verb_id) : null;
   const named = statementsWith(s.id);
@@ -461,31 +520,89 @@ function statementHTML(s) {
 function thingHTML(e) {
   const asVerb = statementsOf(e.id);
   const asArg = statementsWith(e.id);
+  const inClasses = classesOf(e.id);
+  const instances = membersOf(e.id);
+  const isNumber = e.type === "number";
   const card = (list, empty) =>
     list.length ? `<div class="stmts">${list.map(stmtCard).join("")}</div>` : `<div class="sect note">${esc(empty)}</div>`;
 
+  const crumb = instances.length
+    ? `class · ${instances.length} instance${instances.length === 1 ? "" : "s"}`
+    : isNumber
+      ? "number"
+      : asVerb.length
+        ? "relation · a thing used as a verb"
+        : "thing";
+
   return `
-  <div class="crumb">${asVerb.length ? "relation · a thing used as a verb" : "thing"}</div>
+  <div class="crumb">${crumb}</div>
   <div class="head">
     <div class="grow"><h1>${esc(e.name)}</h1></div>
     <div class="head-actions">
+      ${instances.length ? `<button class="btn" data-act="add-instance" data-id="${e.id}">＋ instance</button>` : ""}
       ${asVerb.length ? `<button class="btn" data-act="compose" data-id="${e.id}">＋ state one</button>` : ""}
       <button class="btn danger" data-act="del-thing" data-id="${e.id}">delete</button>
     </div>
   </div>
-  <p class="definition${e.definition ? "" : " missing"}">${esc(e.definition || "no definition written")}</p>
+  <p class="definition${e.definition ? "" : " missing"}">${
+    isNumber ? `a number: ${esc(e.name)}` : esc(e.definition || "no definition written")
+  }</p>
 
-  ${section(
-    "name and definition",
-    2,
-    `<div class="fieldline"><input id="nameInput" value="${esc(e.name)}" spellcheck="false" />
+  ${
+    isNumber
+      ? ""
+      : section(
+          "name and definition",
+          2,
+          `<div class="fieldline"><input id="nameInput" value="${esc(e.name)}" spellcheck="false" />
        <button class="btn" data-act="save-thing" data-id="${e.id}">save</button></div>
      <div class="def-edit"><textarea id="defInput" rows="2" spellcheck="false">${esc(e.definition)}</textarea></div>
      <p class="note">The definition is what the file refuses to duplicate; the name is only a handle, so two things may share one.</p>`
-  )}
+        )
+  }
+  ${instancesHTML(e, instances)}
+  ${isAHTML(e, inClasses)}
   ${signatureSection(e, asVerb)}
   ${section("used as a verb", asVerb.length, card(asVerb, "Nothing uses it as a verb."))}
   ${section("named as an argument", asArg.length, card(asArg, "No statement names it."))}`;
+}
+
+/** Who is in this class: one chip per member, and the verbs that put it there. */
+function instancesHTML(e, instances) {
+  if (!instances.length) {
+    return section(
+      "instances",
+      0,
+      `<p class="note">Nothing is in it. A class is just a thing that things are in:
+        <span class="ent">is</span> or <span class="ent">instance_of</span> with this as the second argument.</p>`
+    );
+  }
+  const chips = instances
+    .map(
+      (m) => `<div class="chip plain">
+        ${m.kind === "statement" ? `<a class="stmtref" href="#/statement/${m.id}">${esc(m.label)}</a>` : link(m.id, m.label, "nm")}
+        <div class="sub">${esc(m.verbs.join(" · "))}</div></div>`
+    )
+    .join("");
+  return section(
+    "instances",
+    instances.length,
+    `<div class="chips">${chips}</div>`,
+    `<span class="hint">${esc((S.data.membership || []).join(" / "))}</span>`
+  );
+}
+
+/** What this thing is: the classes it is in, each with the verb that says so. */
+function isAHTML(e, inClasses) {
+  if (!inClasses.length) return "";
+  const chips = inClasses
+    .map(
+      (c) => `<div class="chip plain">
+        ${c.kind === "statement" ? `<a class="stmtref" href="#/statement/${c.id}">${esc(c.label)}</a>` : link(c.id, c.label, "nm")}
+        <div class="sub">${esc(c.verbs.join(" · "))}</div></div>`
+    )
+    .join("");
+  return section("is a", inClasses.length, `<div class="chips">${chips}</div>`);
 }
 
 /** What this verb's arguments are called, if the file says - and who disagrees. */
@@ -555,6 +672,7 @@ function detailHTML() {
   }
   if (S.sel?.kind === "issue") return issueHTML(Number(S.sel.id));
   if (S.view === "relations") return relationsHTML();
+  if (S.view === "classes") return classesHTML();
   if (S.view === "gaps") return gapsHTML();
   if (S.view === "things") return thingsHTML();
   return overviewHTML();
@@ -693,22 +811,23 @@ function composePreview() {
   return { st, existing };
 }
 
-function openComposer(presetVerbId = null) {
+function openComposer(presetVerbId = null, presetValues = []) {
   fillLists();
   const preset = presetVerbId ? thingById(presetVerbId) : null;
   $("#composeVerb").value = preset ? preset.name : "";
   $("#composeSlots").innerHTML = "";
   const sig = preset ? (S.data.signatures || {})[preset.id] : null;
-  const count = sig ? sig.roles.length : 2;
-  for (let i = 0; i < Math.max(1, count); i += 1) {
-    $("#composeSlots").appendChild(slotRow(sig ? sig.roles[i] : ""));
+  const count = Math.max(sig ? sig.roles.length : 2, presetValues.length, 1);
+  for (let i = 0; i < count; i += 1) {
+    $("#composeSlots").appendChild(slotRow(sig ? sig.roles[i] : "", presetValues[i] || ""));
   }
   composePreview();
   const dialog = $("#composer");
   dialog.returnValue = "";
   // not modal: a thing can be created from inside it without losing what is typed
   if (!dialog.open) dialog.show();
-  $("#composeVerb").focus();
+  const firstEmpty = [...document.querySelectorAll("#composeSlots .value")].find((i) => !i.value);
+  (firstEmpty || $("#composeVerb")).focus();
 }
 
 async function composeSubmit() {
@@ -965,12 +1084,18 @@ document.addEventListener("click", async (e) => {
     if (act === "open-row") {
       if (S.view === "gaps") go("issue", id);
       else if (S.view === "relations") go("verb", id);
+      else if (S.view === "classes") go("class", id);
       else if (S.view === "things") go("thing", id);
       else go("statement", id);
     } else if (act === "open-statement") go("statement", id);
     else if (act === "open-issue") go("issue", id);
     else if (act === "compose") openComposer(id || null);
-    else if (act === "reaction") openReaction();
+    else if (act === "add-instance") {
+      const klass = thingById(id);
+      const verb = (S.data.membership || ["is"]).map(byName).find(Boolean);
+      if (!klass) return;
+      openComposer(verb ? verb.id : null, ["", klass.name]);
+    } else if (act === "reaction") openReaction();
     else if (act === "new-thing") openThingDialog();
     else if (act === "save-thing") {
       const entity = thingById(id);

@@ -59,6 +59,11 @@ ROLE_VERBS = ("relation_args", "has")
 #: A reaction is three deep: chemical_reaction(input(chemical(H2O), ...), ...)
 NEST = 3
 
+#: the verbs that say one thing is in another: `is(Sweden, country)`, spelled the long
+#: way `instance_of(Sweden, country)`. First argument is the member, second the class.
+#: A convention like the role verbs - the schema has no idea - so it is read, not fixed.
+MEMBERSHIP = ("is", "instance_of")
+
 LEGACY = {
     "object": "objects",
     "class": "classes",
@@ -102,14 +107,22 @@ def _tail(row_id: str | None) -> str:
     return (row_id or "")[-6:]
 
 
+def _number(value: float | None) -> str:
+    """A number written the way a person writes it: 2030, not 2030.0."""
+    if value is None:
+        return "(no value)"
+    return f"{value:g}"
+
+
 def _shape(row: dict) -> str:
-    """Which of the two shapes a row is. The CHECK is supposed to make one of them true."""
-    if row["name"] is not None and row["relation_type_id"] is not None:
-        return "both"
-    if row["name"] is not None:
-        return "thing"
-    if row["relation_type_id"] is not None:
-        return "statement"
+    """What a row is. The CHECK on entity is supposed to make exactly one of these true."""
+    kind = row.get("type")
+    if kind == 0:
+        return "string"
+    if kind == 1:
+        return "number"
+    if kind == 2:
+        return "relationship"
     return "neither"
 
 
@@ -121,40 +134,50 @@ def state(path: Path | str = SCHEMA) -> dict:
     try:
         tables = {
             row[0]
-            for row in con.execute("select name from sqlite_master where type = 'table'")
+            for row in con.execute(
+                "select name from sqlite_master where type = 'table'"
+            )
         }
         rows = [dict(r) for r in con.execute('select * from "entity" order by id')]
         # rowid is the order the arguments were written in: display order, nothing more
         arguments = [
             dict(r)
-            for r in con.execute('select rowid as written, * from "relation_argument" order by rowid')
+            for r in con.execute(
+                'select rowid as written, * from "relation_argument" order by rowid'
+            )
         ]
         unique_hash = _has_unique_hash(con)
     finally:
         con.close()
 
     by_id = {r["id"]: r for r in rows}
-    things = [r for r in rows if _shape(r) == "thing"]
-    statements = [r for r in rows if _shape(r) == "statement"]
-    odd = [r for r in rows if _shape(r) in ("both", "neither")]
+    things = [r for r in rows if _shape(r) in ("string", "number")]
+    statements = [r for r in rows if _shape(r) == "relationship"]
+    odd = [r for r in rows if _shape(r) == "neither"]
+    signed = sum(1 for r in rows if r.get("signature"))
 
     args_by_statement: dict[str, list[dict]] = {}
     for a in arguments:
-        args_by_statement.setdefault(a["relation_instance_id"], []).append(a)
+        args_by_statement.setdefault(a["relation_id"], []).append(a)
 
     def kind_of(entity_id: str) -> str:
         row = by_id.get(entity_id)
         if row is None:
             return "gone"
-        return "thing" if row["name"] is not None else "statement"
+        if _shape(row) == "relationship":
+            return "statement"
+        return "thing"
 
     def label(entity_id: str, depth: int = 0) -> str:
         """How to read one entity inside a sentence: its name, or its own sentence."""
         row = by_id.get(entity_id)
         if row is None:
             return "?" + _tail(entity_id)
-        if row["name"] is not None:
+        shape = _shape(row)
+        if shape == "string":
             return row["name"]
+        if shape == "number":
+            return _number(row["value"])
         if depth >= NEST:
             # a statement nested this deep is abbreviated instead of expanded forever
             return "<statement " + _tail(entity_id) + ">"
@@ -162,7 +185,9 @@ def state(path: Path | str = SCHEMA) -> dict:
 
     def sentence(row: dict, depth: int = 0) -> str:
         verb = label(row["relation_type_id"], depth)
-        inner = ", ".join(label(a["entity_id"], depth) for a in args_by_statement.get(row["id"], []))
+        inner = ", ".join(
+            label(a["entity_id"], depth) for a in args_by_statement.get(row["id"], [])
+        )
         return f"{verb}({inner})"
 
     out_statements = []
@@ -173,6 +198,7 @@ def state(path: Path | str = SCHEMA) -> dict:
                 "arg_id": a["id"],
                 "kind": kind_of(a["entity_id"]),
                 "name": (by_id.get(a["entity_id"]) or {}).get("name"),
+                "number": (by_id.get(a["entity_id"]) or {}).get("value"),
                 "label": label(a["entity_id"]),
             }
             for a in args_by_statement.get(r["id"], [])
@@ -243,18 +269,58 @@ def state(path: Path | str = SCHEMA) -> dict:
             if b["fits"]:
                 named.setdefault(b["value_id"], b["role"])
         for i, a in enumerate(s["args"]):
-            a["role"] = named.get(a["id"]) or (sig["roles"][i] if sig and i < len(sig["roles"]) else None)
+            a["role"] = named.get(a["id"]) or (
+                sig["roles"][i] if sig and i < len(sig["roles"]) else None
+            )
         s["bindings"] = bindings.get(s["id"], [])
         s["fits"] = sig is None or len(s["args"]) == len(sig["roles"])
 
+    # Who is in what. `is(Sweden, country)` says Sweden is a country, so country holds
+    # Sweden; `instance_of(Sweden, country)` says the same thing in the long spelling.
+    # Every class is a thing that something is in, and every membership is a statement -
+    # nothing new is stored. One member can be named by more than one verb, so a member
+    # keeps the list of verbs that say it, and is listed once.
+    members: dict[str, dict[str, dict]] = {}
+    classes_of: dict[str, dict[str, dict]] = {}
+    for s in out_statements:
+        if s["verb"] not in MEMBERSHIP or len(s["args"]) != 2:
+            continue
+        member, klass = s["args"][0], s["args"][1]
+        if "gone" in (member["kind"], klass["kind"]):
+            continue
+        held = members.setdefault(klass["id"], {}).setdefault(
+            member["id"],
+            {"id": member["id"], "label": member["label"], "kind": member["kind"], "verbs": [], "statements": []},
+        )
+        holds = classes_of.setdefault(member["id"], {}).setdefault(
+            klass["id"],
+            {"id": klass["id"], "label": klass["label"], "kind": klass["kind"], "verbs": [], "statements": []},
+        )
+        for entry in (held, holds):
+            if s["verb"] not in entry["verbs"]:
+                entry["verbs"].append(s["verb"])
+            entry["statements"].append(s["id"])
+
+    members = {
+        klass: sorted(inner.values(), key=lambda m: m["label"].lower())
+        for klass, inner in members.items()
+    }
+    classes_of = {
+        member: sorted(inner.values(), key=lambda c: c["label"].lower())
+        for member, inner in classes_of.items()
+    }
 
     out_things = [
         {
             "id": t["id"],
-            "name": t["name"],
+            "type": _shape(t),
+            "name": t["name"] if _shape(t) == "string" else _number(t["value"]),
             "definition": t["definition"],
+            "value": t["value"],
             "verbs": verbs.get(t["id"], 0),
             "mentions": mentions.get(t["id"], 0),
+            "members": len(members.get(t["id"], [])),
+            "classes": len(classes_of.get(t["id"], [])),
         }
         for t in things
     ]
@@ -274,14 +340,28 @@ def state(path: Path | str = SCHEMA) -> dict:
             "statements": len(out_statements),
             "arguments": len(arguments),
             "holes": sum(s["holes"] for s in out_statements),
+            "classes": len(members),
         },
-        "things": sorted(out_things, key=lambda e: (e["name"].lower(), e["definition"].lower())),
-        "statements": sorted(out_statements, key=lambda s: (s["verb"].lower(), s["label"].lower())),
+        "things": sorted(
+            out_things,
+            key=lambda e: (e["name"].lower(), (e["definition"] or "").lower()),
+        ),
+        "statements": sorted(
+            out_statements, key=lambda s: (s["verb"].lower(), s["label"].lower())
+        ),
         "signatures": signatures,
         "redeclared": redeclared,
         "role_verbs": list(ROLE_VERBS),
+        "membership": list(MEMBERSHIP),
+        "members": members,
+        "classes_of": classes_of,
         "odd": [
-            {"id": r["id"], "name": r["name"], "verb_id": r["relation_type_id"], "reason": _shape(r)}
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "verb_id": r["relation_type_id"],
+                "reason": _shape(r),
+            }
             for r in odd
         ],
         "has_unique_hash": unique_hash,
@@ -294,7 +374,9 @@ def state(path: Path | str = SCHEMA) -> dict:
 def _has_unique_hash(con: sqlite3.Connection) -> bool:
     """Whether the file itself refuses two statements with the same hash."""
     for index in con.execute('pragma index_list("entity")'):
-        if index[2] and [r[2] for r in con.execute(f'pragma index_info("{index[1]}")')] == ["arguments_hash"]:
+        if index[2] and [
+            r[2] for r in con.execute(f'pragma index_info("{index[1]}")')
+        ] == ["arguments_hash"]:
             return True
     return False
 
@@ -315,37 +397,80 @@ def issues(payload: dict) -> list[dict]:
         )
 
     for e in payload["things"]:
+        if e["type"] != "string":
+            continue  # a number has no name to define and no definition to judge
         if not _clean(e["definition"]):
-            add("warn", f'{e["name"]} has no definition', "Nothing says what the name means, so it cannot be applied the same way twice.", {"kind": "thing", "id": e["id"]})
+            add(
+                "warn",
+                f"{e['name']} has no definition",
+                "Nothing says what the name means, so it cannot be applied the same way twice.",
+                {"kind": "thing", "id": e["id"]},
+            )
         elif e["definition"].strip().lower() == e["name"].strip().lower():
-            add("note", f'{e["name"]} defines itself', f'The definition is "{e["definition"]}", which only restates the name.', {"kind": "thing", "id": e["id"]})
+            add(
+                "note",
+                f"{e['name']} defines itself",
+                f'The definition is "{e["definition"]}", which only restates the name.',
+                {"kind": "thing", "id": e["id"]},
+            )
         if not e["mentions"]:
-            add("note", f'nothing is said about {e["name"]}', "The thing exists and no statement names it.", {"kind": "thing", "id": e["id"]})
+            add(
+                "note",
+                f"nothing is said about {e['name']}",
+                "The thing exists and no statement names it.",
+                {"kind": "thing", "id": e["id"]},
+            )
 
     by_name: dict[str, list[dict]] = {}
     for e in payload["things"]:
-        by_name.setdefault(e["name"].strip().lower(), []).append(e)
+        if e["type"] == "string":
+            by_name.setdefault(e["name"].strip().lower(), []).append(e)
     for name, same in by_name.items():
         if len(same) > 1:
             detail = "; ".join(f'"{e["definition"]}"' for e in same)
-            add("warn", f'{len(same)} things are named "{name}"', f"Different definitions, so they are different things: {detail}.", {"kind": "thing", "id": same[-1]["id"]})
+            add(
+                "warn",
+                f'{len(same)} things are named "{name}"',
+                f"Different definitions, so they are different things: {detail}.",
+                {"kind": "thing", "id": same[-1]["id"]},
+            )
 
     for s in payload["statements"]:
         if s["verb_kind"] == "gone":
-            add("warn", f'{s["label"]} has a verb that is gone', "The id it was written with is no longer in the entity table.", {"kind": "statement", "id": s["id"]})
+            add(
+                "warn",
+                f"{s['label']} has a verb that is gone",
+                "The id it was written with is no longer in the entity table.",
+                {"kind": "statement", "id": s["id"]},
+            )
         elif s["verb_kind"] == "statement":
-            add("note", f'a statement is used as a verb in {s["label"]}', "The schema allows it; whether it means anything is up to the reader.", {"kind": "statement", "id": s["id"]})
+            add(
+                "note",
+                f"a statement is used as a verb in {s['label']}",
+                "The schema allows it; whether it means anything is up to the reader.",
+                {"kind": "statement", "id": s["id"]},
+            )
         if not s["args"]:
-            add("warn", f'{s["verb"]} states nothing', "A statement with no arguments asserts nothing; the writers refuse to make one.", {"kind": "statement", "id": s["id"]})
+            add(
+                "warn",
+                f"{s['verb']} states nothing",
+                "A statement with no arguments asserts nothing; the writers refuse to make one.",
+                {"kind": "statement", "id": s["id"]},
+            )
         if any(c["id"] == s["id"] for c in s["args"]):
-            add("note", f'{s["label"]} names itself', "A statement whose own id is one of its arguments.", {"kind": "statement", "id": s["id"]})
+            add(
+                "note",
+                f"{s['label']} names itself",
+                "A statement whose own id is one of its arguments.",
+                {"kind": "statement", "id": s["id"]},
+            )
 
     holed = [s for s in payload["statements"] if s["holes"]]
     if holed:
         missing = {c["id"] for s in holed for c in s["args"] if c["kind"] == "gone"}
         add(
             "warn",
-            f'{len(holed)} statements name a thing that is gone',
+            f"{len(holed)} statements name a thing that is gone",
             f'{len(missing)} ids are not in the entity table, so those arguments read "?tail".',
             None,
         )
@@ -362,7 +487,7 @@ def issues(payload: dict) -> list[dict]:
             add(
                 "note",
                 f"{verb} has no declared arguments",
-                f'{len(mine)} statement{"s" if len(mine) != 1 else ""} {"use" if len(mine) != 1 else "uses"} it positionally, so its arguments read #1, #2.',
+                f"{len(mine)} statement{'s' if len(mine) != 1 else ''} {'use' if len(mine) != 1 else 'uses'} it positionally, so its arguments read #1, #2.",
                 {"kind": "statement", "id": mine[0]["id"]},
             )
             continue
@@ -371,8 +496,8 @@ def issues(payload: dict) -> list[dict]:
         if misfits:
             add(
                 "warn",
-                f'{verb} is declared to take ({", ".join(roles)}), but {len(misfits)} of its {len(mine)} do not fit',
-                f'Declared by {sig["from_label"]}. A statement whose argument count differs cannot be read as that function.',
+                f"{verb} is declared to take ({', '.join(roles)}), but {len(misfits)} of its {len(mine)} do not fit",
+                f"Declared by {sig['from_label']}. A statement whose argument count differs cannot be read as that function.",
                 {"kind": "statement", "id": misfits[0]["id"]},
             )
 
@@ -380,11 +505,11 @@ def issues(payload: dict) -> list[dict]:
         if len(declarations) < 2:
             continue
         first, rest = declarations[0], declarations[1:]
-        others = ", ".join(f'({", ".join(d["roles"])})' for d in rest)
+        others = ", ".join(f"({', '.join(d['roles'])})" for d in rest)
         add(
             "warn",
-            f'{first["verb"]} has its arguments declared more than once',
-            f'({", ".join(first["roles"])}) from {first["from_label"]}, then {others}. Only the first is used, so the others are probably wrong.',
+            f"{first['verb']} has its arguments declared more than once",
+            f"({', '.join(first['roles'])}) from {first['from_label']}, then {others}. Only the first is used, so the others are probably wrong.",
             {"kind": "statement", "id": rest[-1]["from"]},
         )
 
@@ -393,13 +518,18 @@ def issues(payload: dict) -> list[dict]:
             if not b["fits"]:
                 add(
                     "warn",
-                    f'{s["verb"]} is said to have {b["role"]}: {b["value"]}, but {b["value"]} is not one of its arguments',
-                    f'{b["from_label"]} names an argument this statement does not hold: {s["label"]}.',
+                    f"{s['verb']} is said to have {b['role']}: {b['value']}, but {b['value']} is not one of its arguments",
+                    f"{b['from_label']} names an argument this statement does not hold: {s['label']}.",
                     {"kind": "statement", "id": s["id"]},
                 )
 
     for item in payload["legacy"]:
-        add("note", f'leftover table "{item["table"]}"', "The current schema no longer reads it, so its rows are stale.", None)
+        add(
+            "note",
+            f'leftover table "{item["table"]}"',
+            "The current schema no longer reads it, so its rows are stale.",
+            None,
+        )
 
     if not payload["has_unique_hash"]:
         add(
@@ -427,7 +557,9 @@ def _find(con: sqlite3.Connection, row_id: str) -> sqlite3.Row:
     return row
 
 
-def _unique_definition(con: sqlite3.Connection, definition: str, row_id: str | None = None) -> None:
+def _unique_definition(
+    con: sqlite3.Connection, definition: str, row_id: str | None = None
+) -> None:
     if not definition:
         return
     clash = con.execute(
@@ -462,14 +594,30 @@ def _apply(con: sqlite3.Connection, op: str, p: dict) -> None:
         definition = _clean(p["definition"])
         _unique_definition(con, definition)
         con.execute(
-            'insert into "entity" (id, name, definition) values (?, ?, ?)',
+            'insert into "entity" (id, type, name, definition) values (?, 0, ?, ?)',
             (new_id(), _clean(p["name"]), definition),
+        )
+    elif op == "number.create":
+        value = p.get("value")
+        if value in (None, ""):
+            raise StoreError("a number needs a value")
+        try:
+            value = float(value)
+        except (TypeError, ValueError):
+            raise StoreError(f"that is not a number: {value!r}") from None
+        clash = con.execute(
+            'select id from "entity" where type = 1 and value = ?', (value,)
+        ).fetchone()
+        if clash is not None:
+            return  # the same number twice is the same row
+        con.execute(
+            'insert into "entity" (id, type, value) values (?, 1, ?)', (new_id(), value)
         )
     elif op == "entity.update":
         _require(p, "id", "name", "definition")
         row = _find(con, p["id"])
-        if row["relation_type_id"] is not None:
-            raise StoreError("that row is a statement: it has no name to change")
+        if row["type"] != 0:
+            raise StoreError("that row is not a named thing: it has no name to change")
         definition = _clean(p["definition"])
         _unique_definition(con, definition, p["id"])
         con.execute(
@@ -484,32 +632,34 @@ def _apply(con: sqlite3.Connection, op: str, p: dict) -> None:
     elif op == "statement.create":
         _require(p, "verb_id")
         verb = _find(con, p["verb_id"])
-        if verb["relation_type_id"] is not None:
-            raise StoreError("that row is a statement, so it cannot be a verb")
+        if verb["type"] != 0:
+            raise StoreError("a statement's verb has to be a named thing")
         args = [a for a in (p.get("args") or []) if a]
         if not args:
             raise StoreError("a statement needs at least one argument")
         for argument in args:
             _find(con, argument)
         digest = statement_key(p["verb_id"], args)
-        exists = con.execute('select 1 from "entity" where arguments_hash = ?', (digest,)).fetchone()
+        exists = con.execute(
+            'select 1 from "entity" where arguments_hash = ?', (digest,)
+        ).fetchone()
         if exists:
             return  # said before: this is that statement, not another one
         statement_id = new_id()
         con.execute(
-            'insert into "entity" (id, relation_type_id, arguments_hash) values (?, ?, ?)',
+            'insert into "entity" (id, type, relation_type_id, arguments_hash) values (?, 2, ?, ?)',
             (statement_id, p["verb_id"], digest),
         )
         for argument in args:
             con.execute(
-                'insert into "relation_argument" (id, entity_id, relation_instance_id) values (?, ?, ?)',
+                'insert into "relation_argument" (id, entity_id, relation_id) values (?, ?, ?)',
                 (new_id(), argument, statement_id),
             )
     elif op == "statement.delete":
         _require(p, "id")
         row = _find(con, p["id"])
-        if row["relation_type_id"] is None:
-            raise StoreError("that row is a thing, not a statement")
+        if row["type"] != 2:
+            raise StoreError("that row is not a statement")
         _delete(con, [p["id"]])
 
     else:
@@ -531,15 +681,18 @@ def _delete(con: sqlite3.Connection, ids: list[str]) -> None:
             continue
         seen.add(current)
         for row in con.execute(
-            'select relation_instance_id as id from "relation_argument" where entity_id = ?', (current,)
+            'select relation_id as id from "relation_argument" where entity_id = ?',
+            (current,),
         ):
             todo.append(row["id"])
-        for row in con.execute('select id from "entity" where relation_type_id = ?', (current,)):
+        for row in con.execute(
+            'select id from "entity" where relation_type_id = ?', (current,)
+        ):
             todo.append(row["id"])
 
     for row_id in seen:
         con.execute(
-            'delete from "relation_argument" where relation_instance_id = ? or entity_id = ?',
+            'delete from "relation_argument" where relation_id = ? or entity_id = ?',
             (row_id, row_id),
         )
     for row_id in seen:

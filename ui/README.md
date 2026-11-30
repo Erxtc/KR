@@ -14,23 +14,24 @@ snapshot.
 
 ## The schema it draws
 
-    entity             one table, two shapes:
-                         a thing      name and definition, no hash
-                         a statement  a verb and the hash of its arguments, no name
-    relation_argument  one argument of one statement: which statement, which entity
+    entity             one table, three types (`entity.type`):
+                         0  a string    name and definition
+                         1  a number    a value, no name and no definition
+                         2  a statement a verb and the hash of its arguments
+    relation_argument  one argument of one statement: relation_id, entity_id
 
 Two tables, one idea: **there are only entities, and a statement is one of them.**
 A class and a verb are not tables, they are things that statements talk about.
-`is(country, class)` is what makes `country` a class; a thing is a verb only because
-statements use it as one. Nothing stores which is which, so this module never decides:
-it shows what the statements say.
+`instance_of(Sweden, country)` is what makes Sweden one of `country`; a thing is a
+verb only because statements use it as one. Nothing stores which is which, so this
+module never decides: it shows what the statements say.
 
-The shapes cannot mix — the CHECK on `entity` allows a row with a name and a
-definition, or a row with a verb and a hash, and nothing else. That also means a
-statement is a row like any other, with its own id, so `relation_argument` can point at
-one: a statement can be an argument of another statement. That is the one thing the
-previous schema could not express, and it is what lets the file talk about a claim
-instead of only about the world.
+The types cannot mix — the CHECK on `entity` allows a named row, or a numbered row, or
+a verb-and-hash row, and nothing else. That also means a statement is a row like any
+other, with its own id, so `relation_argument` can point at one: a statement can be an
+argument of another statement. That is what lets the file talk about a claim instead of
+only about the world, and it is how a reaction holds its reactant and product lists as
+single arguments.
 
 `entity.arguments_hash` is the statement's identity: the verb's id and the ids of its
 arguments, sorted, hashed. Stating the same thing twice is not a second row, it is the
@@ -83,7 +84,8 @@ plain `verb(argument, argument)` the table actually holds.
 | --- | --- |
 | **statements** | every statement-shaped row, as `verb(name: argument)` or `verb(argument)` |
 | **relations** | the kinds of relation — every thing used as a verb — with its declared arguments and how many statements use it |
-| **things** | every name-shaped row, and every statement it is the verb of or is named in |
+| **classes** | every thing something is in, and every instance with the verbs that put it there |
+| **things** | every named row and every number, and every statement it is the verb of or is named in |
 | **gaps** | what the statements do not back up: arguments naming ids that are not in the table, names that point at nothing, a verb whose arguments are declared twice, two things with one name, definitions that only restate the name, things nothing is said about, statements with no date |
 
 Clicking a verb or an argument opens that row, which is how you walk the graph: a
@@ -98,6 +100,24 @@ a verb that is itself a claim — and it is drawn out in full, three deep, so
 The UI says "thing" for the name-shaped row, because "entity" is the table and a
 statement is an entity too. The operations say `entity.create` and so on because they
 are table operations.
+
+## Classes and their instances
+
+A class is not stored anywhere. A thing becomes a class the moment a statement puts
+something in it: `is(X, Y)` or `instance_of(X, Y)`, with X the member and Y the class.
+Both spellings count, so `is(country, class)` makes `country` a class and
+`instance_of(Sweden, country)` makes Sweden one of them — listed once, with both verbs
+named, rather than once per statement.
+
+The **classes** tab is every thing something is in, with its instances as chips. A
+class's own page carries the same list in full, plus **is a** — the classes it belongs
+to — and **＋ instance**, which opens the composer with the membership verb and the
+class already filled in. Type a name that is not in the file and the composer offers to
+create it, so adding "Norway is a country" is one line of typing.
+
+Nothing is transitive: `subclass(A, B)` and `is(x, A)` do not put x in B. The file has
+no rule that would let the UI infer it, and inventing one would be the UI deciding what
+a statement means.
 
 ## Adding a relation
 

@@ -134,11 +134,18 @@ wheels = [
 ]
 
 [[package]]
+name = "key"
+version = "0.4"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/27/81/ff85ed2a588a3ec25a05fd8efd8c06c1807e90fa4f6eff02406cc7676e7e/key-0.4.tar.gz", hash = "sha256:e621cd875a48b2600a78fb4a1d5f9711e7b7978bc87f1406a51f7b0b4f633926", size = 1904, upload-time = "2017-04-17T14:39:11.045Z" }
+
+[[package]]
 name = "kr"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
+    { name = "key" },
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg2-binary" },
     { name = "pydantic-settings" },
@@ -150,6 +157,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "cryptography", specifier = ">=50.0.2" },
+    { name = "key", specifier = ">=0.4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.9" },
     { name = "psycopg2-binary", specifier = ">=2.9.13" },
     { name = "pydantic-settings", specifier = ">=2.16.3" },

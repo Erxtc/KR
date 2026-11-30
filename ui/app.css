@@ -384,3 +384,8 @@ a.stmtref:hover { color: var(--text); text-decoration: none; }
   .side { display: none; }
   .search input { width: 130px; }
 }
+
+/* a number is a row with a value instead of a name */
+.num { color: var(--warn); font-family: var(--mono); font-size: 0.94em; }
+a.num:hover { color: var(--text); text-decoration: none; }
+

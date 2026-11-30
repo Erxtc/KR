@@ -5,12 +5,14 @@ Queryable
 represent and compare 2 countries
 Validation of a type
 
+Render extensions
 assumptions
 values
 # Model some legal cases/assumptions, 
 Make 
 Make a dataset and validate weather the whole dataset is correct or not
 
+Create an environment where people can invest in early projects, reason their useability, 
 
 Insider trade manager, allow people who have ties to companies to request first to make a trade,
 if the trade gets stopped beforehand they can take 50% or smth as a fine

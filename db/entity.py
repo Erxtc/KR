@@ -1,0 +1,379 @@
+from __future__ import annotations
+
+from typing import Literal, overload
+from uuid import UUID
+
+from sqlalchemy import exists
+from sqlalchemy.orm import aliased
+from sqlmodel import select
+
+from db import key
+from db.db import get_session
+from db.schema import Entity, RelationArgument, Type
+
+
+class EntityNotFoundError(Exception):
+    pass
+
+
+@overload
+def get_entity(
+    target: str | float | Entity,
+    /,
+    *,
+    check: Literal[True] = True,
+) -> Entity: ...
+
+
+@overload
+def get_entity(
+    target: str | float | Entity,
+    /,
+    *,
+    check: Literal[False],
+) -> Entity | None: ...
+
+
+@overload
+def get_entity(
+    relation_type: Entity,
+    arguments: list[Entity],
+    /,
+    *,
+    check: Literal[True] = True,
+) -> Entity: ...
+
+
+@overload
+def get_entity(
+    relation_type: Entity,
+    arguments: list[Entity],
+    /,
+    *,
+    check: Literal[False],
+) -> Entity | None: ...
+
+
+def get_entity(
+    target: str | float | Entity,
+    arguments: list[Entity] | None = None,
+    /,
+    *,
+    check: bool = True,
+) -> Entity | None:
+    with get_session() as session:
+        if isinstance(target, str):
+            statement = select(Entity).where(Entity.name == target)
+
+        elif isinstance(target, (float, int)):
+            statement = select(Entity).where(Entity.value == float(target))
+
+        elif arguments is None:
+            statement = select(Entity).where(Entity.definition == target.definition)
+
+        else:
+            args_hashed = key.statement_key(
+                target.id,
+                [argument.id for argument in arguments],
+            )
+
+            statement = (
+                select(Entity)
+                .where(Entity.relation_type_id == target.id)
+                .where(Entity.arguments_hash == args_hashed)
+            )
+
+        entity = session.exec(statement).first()
+
+        if check and entity is None:
+            raise EntityNotFoundError(f"Entity {target} not found")
+
+        return entity
+
+
+def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
+    if not arguments:
+        raise ValueError("a statement needs at least one argument")
+
+    args_hashed = key.statement_key(
+        relation_type.id, [argument.id for argument in arguments]
+    )
+
+    with get_session() as session:
+        existing = get_entity(relation_type, arguments, check=False)
+        if existing:
+            return existing
+
+        relation = Entity(
+            relation_type_id=relation_type.id,
+            arguments_hash=args_hashed,
+            type=Type.relationship,
+        )
+
+        session.add(relation)
+        session.flush()
+
+        for argument in arguments:
+            session.add(
+                RelationArgument(
+                    relation_id=relation.id,
+                    entity_id=argument.id,
+                )
+            )
+
+        session.commit()
+        session.refresh(relation)
+
+        return relation
+
+
+def get_relations(
+    relation: Entity,
+    thing_that_was_parameter: list[Entity],
+) -> list[Entity]:
+
+    if not thing_that_was_parameter:
+        return []
+
+    parameter_ids = list({entity.id for entity in thing_that_was_parameter})
+
+    relation_entity = aliased(Entity)
+    matching_arg = aliased(RelationArgument)
+
+    matching_exists = exists(
+        select(1)
+        .select_from(matching_arg)
+        .where(
+            matching_arg.relation_id == relation_entity.id,
+            matching_arg.entity_id.in_(parameter_ids),
+        )
+    )
+
+    statement = (
+        select(relation_entity)
+        .where(
+            relation_entity.relation_type_id == relation.id,
+            matching_exists,
+        )
+        .distinct()
+    )
+
+    with get_session() as session:
+        return session.exec(statement).all()
+
+
+def get_edges(
+    relations: list[Entity],
+) -> dict[UUID, list[Entity]]:
+
+    relation_ids = list(dict.fromkeys(r.id for r in relations))
+
+    if not relation_ids:
+        return {}
+
+    statement = (
+        select(RelationArgument.relation_id, Entity)
+        .join(
+            Entity,
+            Entity.id == RelationArgument.entity_id,
+        )
+        .where(RelationArgument.relation_id.in_(relation_ids))
+    )
+
+    with get_session() as session:
+        rows = session.exec(statement).all()
+
+    result = {relation_id: [] for relation_id in relation_ids}
+
+    for relation_id, entity in rows:
+        result[relation_id].append(entity)
+
+    return result
+
+
+def get_single_edges(relations: list[Entity]) -> list[Entity]:
+    edges = get_edges(relations)
+    return [edges[r.id][0] for r in relations]
+
+
+def toStr(entity: Entity, depth: int = 0) -> str:
+    if depth < 0:
+        return "..."
+
+    # Primitive entities
+    if entity.type == Type.str:
+        return entity.name or "?"
+
+    if entity.type == Type.number:
+        return str(entity.value)
+
+    # Relationship entities
+    if entity.type == Type.relationship:
+        with get_session() as session:
+            relation_type = session.get(Entity, entity.relation_type_id)
+
+        if relation_type is None:
+            return "?"
+
+        name = relation_type.toStr(depth=0)
+
+        if depth == 0:
+            return name
+
+        arguments = entity.edges()
+
+        return f"{name}({', '.join(arg.toStr(depth - 1) for arg in arguments)})"
+
+    return "?"
+
+
+def get_relations_grouped(
+    relation: Entity,
+    parameters: list[Entity],
+    get_params: list[Entity] | None = None,
+) -> dict[UUID, list[Entity]]:
+
+    parameter_ids = list(dict.fromkeys(p.id for p in parameters))
+
+    if not parameter_ids:
+        return {}
+
+    # Preserve every input, including those with no matches.
+    result_dict = {parameter_id: [] for parameter_id in parameter_ids}
+
+    if get_params is not None and not get_params:
+        return result_dict
+
+    relation_entity = aliased(Entity)
+    matching_arg = aliased(RelationArgument)
+    other_arg = aliased(RelationArgument)
+    output_entity = aliased(Entity)
+
+    statement = (
+        select(matching_arg.entity_id, output_entity)
+        .select_from(relation_entity)
+        .join(
+            matching_arg,
+            matching_arg.relation_id == relation_entity.id,
+        )
+        .join(
+            other_arg,
+            other_arg.relation_id == relation_entity.id,
+        )
+        .join(
+            output_entity,
+            output_entity.id == other_arg.entity_id,
+        )
+        .where(
+            relation_entity.relation_type_id == relation.id,
+            matching_arg.entity_id.in_(parameter_ids),
+            other_arg.entity_id.not_in(parameter_ids),
+        )
+        .distinct()
+    )
+
+    if get_params is not None:
+        statement = statement.where(
+            output_entity.relation_type_id.in_([p.id for p in get_params])
+        )
+
+    with get_session() as session:
+        rows = session.exec(statement).all()
+
+    for parameter_id, entity in rows:
+        result_dict[parameter_id].append(entity)
+
+    return result_dict
+
+
+def f_many(
+    relation_type: Entity,
+    arguments_list: list[list[Entity]],
+) -> list[Entity]:
+
+    if not arguments_list:
+        return []
+
+    # Validate and calculate hashes
+    hashes = [
+        key.statement_key(
+            relation_type.id,
+            [argument.id for argument in arguments],
+        )
+        for arguments in arguments_list
+    ]
+
+    if any(not arguments for arguments in arguments_list):
+        raise ValueError("A statement needs at least one argument")
+
+    unique_hashes = list(dict.fromkeys(hashes))
+
+    with get_session() as session:
+        # 1. Fetch all existing relationships in one query
+        statement = select(Entity).where(
+            Entity.arguments_hash.in_(unique_hashes),
+            Entity.relation_type_id == relation_type.id,
+            Entity.type == Type.relationship,
+        )
+
+        existing = session.exec(statement).all()
+
+        relations_by_hash = {relation.arguments_hash: relation for relation in existing}
+
+        # 2. Create only relationships that don't exist
+        new_relations: list[tuple[Entity, list[Entity]]] = []
+
+        for arguments, args_hash in zip(arguments_list, hashes):
+            if args_hash not in relations_by_hash:
+                relation = Entity(
+                    relation_type_id=relation_type.id,
+                    arguments_hash=args_hash,
+                    type=Type.relationship,
+                )
+
+                relations_by_hash[args_hash] = relation
+                new_relations.append((relation, arguments))
+
+        # 3. Insert all new relationships
+        session.add_all([relation for relation, _ in new_relations])
+        session.flush()
+
+        # 4. Insert all arguments in one batch
+        session.add_all(
+            [
+                RelationArgument(
+                    relation_id=relation.id,
+                    entity_id=argument.id,
+                )
+                for relation, arguments in new_relations
+                for argument in arguments
+            ]
+        )
+
+        session.commit()
+
+        # 5. Refresh returned entities
+        result = [relations_by_hash[args_hash] for args_hash in hashes]
+
+        return result
+
+
+def get_relation_instances(
+    entity: Entity,
+    relation_type: Entity | None = None,
+) -> list[Entity]:
+
+    statement = (
+        select(Entity)
+        .join(
+            RelationArgument,
+            RelationArgument.relation_id == Entity.id,
+        )
+        .where(RelationArgument.entity_id == entity.id)
+    )
+
+    if relation_type is not None:
+        statement = statement.where(Entity.relation_type_id == relation_type.id)
+
+    with get_session() as session:
+        return session.exec(statement).all()
