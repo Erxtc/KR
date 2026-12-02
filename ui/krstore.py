@@ -27,6 +27,10 @@ There is no class table and no verb table. A class is a thing that statements ca
 class; a verb is a thing statements use as a verb. This module never decides what a
 thing *is* - it reports what the statements say and lets the reader see it.
 
+It does not decide how a row *reads* either. ``ui/model.py`` asks ``Entity.toStr`` for
+that and writes the answer onto every statement, so there is one spelling of a sentence
+in the project and it lives in ``db/entity.py``.
+
 There is no price and no time column anywhere, so nothing here is priced or dated: a
 statement is all there is. Tables an older version left behind are never read, only
 reported.
@@ -47,6 +51,7 @@ if str(_ROOT) not in sys.path:  # `python ui/serve.py` puts ui/ first, not the r
     sys.path.insert(0, str(_ROOT))
 
 from db.key import statement_key  # noqa: E402  (after sys.path so the UI stays runnable)
+from ui import model as phrasing  # noqa: E402  (how a row reads: Entity.toStr)
 
 CURRENT = ("entity", "relation_argument")
 
@@ -367,6 +372,8 @@ def state(path: Path | str = SCHEMA) -> dict:
         "has_unique_hash": unique_hash,
         "legacy": legacy,
     }
+    # how each statement reads is the schema's answer, not this module's
+    phrasing.read(path, payload)
     payload["issues"] = issues(payload)
     return payload
 

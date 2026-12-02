@@ -15,6 +15,7 @@
   </div>
 
   <nav class="tabs" id="tabs" aria-label="views">
+    <button class="tab" data-view="graph">graph<span class="n" id="nGraph">0</span></button>
     <button class="tab" data-view="statements">statements<span class="n" id="nStatements">0</span></button>
     <button class="tab" data-view="relations">relations<span class="n" id="nRelations">0</span></button>
     <button class="tab" data-view="classes">classes<span class="n" id="nClasses">0</span></button>
@@ -23,8 +24,9 @@
   </nav>
 
   <div class="search">
-    <input id="q" type="search" placeholder="filter…" autocomplete="off" spellcheck="false" aria-label="filter" />
+    <input id="q" type="search" placeholder="search an entity…" autocomplete="off" spellcheck="false" aria-label="search" />
     <kbd>/</kbd>
+    <div class="hits" id="hits" hidden></div>
   </div>
 
   <button class="btn" id="modeBtn" aria-pressed="true" title="draw a statement as a function of its named arguments, or as a plain call">f(name: x)</button>
@@ -141,6 +143,7 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+<script src="/graph.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

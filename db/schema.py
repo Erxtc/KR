@@ -119,10 +119,7 @@ class Entity(SQLModel, table=True):
     ) -> list[Entity]:
         from db.entity import get_relations
 
-        return get_relations(
-            relation,
-            [object_type.f(self)],
-        )
+        return get_relations(relation, [object_type.f(self)])
 
     def is_type(self, relation_type: Entity) -> bool:
         return self.relation_type_id == relation_type.id
@@ -143,20 +140,18 @@ class Entity(SQLModel, table=True):
         return matches[0]
 
     def in_(self, parameter: Entity) -> Entity:
-        if self.relation_type_id != parameter.id:
-            raise ValueError("Entity is not an instance of this relation type")
+        from db.entity import get_edge
 
-        edges = self.edges()
+        return get_edge(self, parameter)
 
-        if len(edges) != 1:
-            raise ValueError(f"Expected exactly one argument, got {len(edges)}")
-
-        return edges[0]
-
-    def out(self, relation: Entity) -> list[Entity]:
+    def out(
+        self,
+        relation: Entity,
+        get_param: list[Entity] | None = None,
+    ) -> list[Entity]:
         from db.entity import get_relations
 
-        return get_relations(relation, [self])
+        return get_relations(relation, [self], get_param)
 
 
 class RelationArgument(SQLModel, table=True):

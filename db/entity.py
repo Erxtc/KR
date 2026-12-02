@@ -129,16 +129,19 @@ def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
 
 def get_relations(
     relation: Entity,
-    thing_that_was_parameter: list[Entity],
+    parameters: list[Entity],
+    get_params: list[Entity],
 ) -> list[Entity]:
-
-    if not thing_that_was_parameter:
+    if not parameters or not get_params:
         return []
 
-    parameter_ids = list({entity.id for entity in thing_that_was_parameter})
+    parameter_ids = list({x.id for x in parameters})
+    get_param_ids = [x.id for x in get_params]
 
     relation_entity = aliased(Entity)
     matching_arg = aliased(RelationArgument)
+    result_arg = aliased(RelationArgument)
+    result = aliased(Entity)
 
     matching_exists = exists(
         select(1)
@@ -150,10 +153,20 @@ def get_relations(
     )
 
     statement = (
-        select(relation_entity)
+        select(result)
+        .select_from(relation_entity)
+        .join(
+            result_arg,
+            result_arg.relation_id == relation_entity.id,
+        )
+        .join(
+            result,
+            result.id == result_arg.entity_id,
+        )
         .where(
             relation_entity.relation_type_id == relation.id,
             matching_exists,
+            result.relation_type_id.in_(get_param_ids),
         )
         .distinct()
     )
@@ -225,6 +238,32 @@ def toStr(entity: Entity, depth: int = 0) -> str:
         return f"{name}({', '.join(arg.toStr(depth - 1) for arg in arguments)})"
 
     return "?"
+
+
+def get_edge(
+    relation: Entity,
+    parameter: Entity,
+) -> Entity:
+
+    statement = (
+        select(Entity)
+        .join(
+            RelationArgument,
+            RelationArgument.entity_id == Entity.id,
+        )
+        .where(
+            RelationArgument.relation_id == relation.id,
+            Entity.relation_type_id == parameter.relation_type_id,
+        )
+    )
+
+    with get_session() as session:
+        results = session.exec(statement).all()
+
+    if len(results) != 1:
+        raise ValueError(f"Expected exactly one argument, got {len(results)}")
+
+    return results[0]
 
 
 def get_relations_grouped(

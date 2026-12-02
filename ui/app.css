@@ -10,9 +10,11 @@
   --panel-3: #1d242c;
   --line: #242c36;
   --line-2: #2f3945;
-  --text: #e7ecf2;
-  --dim: #8d99a8;
-  --faint: #626e7d;
+  --text: #ffffff;
+  /* text is one colour: what used to be dim and faint is white too, and the hierarchy is
+     carried by size, weight and spacing instead of by fading the words out */
+  --dim: #ffffff;
+  --faint: #ffffff;
   --accent: #7dd3a0;
   --warn: #efb95f;
   --bad: #e2796f;
@@ -94,7 +96,7 @@ a:hover { text-decoration: underline; }
   border-radius: var(--r); padding: 6px 11px; cursor: pointer; white-space: nowrap;
 }
 .btn:hover { background: var(--panel-3); }
-.btn.primary { background: #1d3b2c; border-color: #2c5a43; color: #c9f2dc; }
+.btn.primary { background: #1d3b2c; border-color: #2c5a43; color: #ffffff; }
 .btn.primary:hover { background: #234a37; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--dim); padding: 4px 7px; }
 .btn.ghost:hover { color: var(--text); background: var(--panel-2); }
@@ -157,7 +159,7 @@ a:hover { text-decoration: underline; }
 .pill.bad { color: var(--bad); border-color: #4a2f2c; }
 
 .definition {
-  margin: 14px 0 4px; font-size: 15px; color: #cdd6e1; max-width: 74ch;
+  margin: 14px 0 4px; font-size: 15px; color: var(--text); max-width: 74ch;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
 .definition.missing { color: var(--faint); font-style: italic; }
@@ -219,7 +221,7 @@ a:hover { text-decoration: underline; }
 
 .issue {
   display: grid; gap: 3px; padding: 9px 12px;
-  border: 1px solid var(--line); border-left: 2px solid var(--faint);
+  border: 1px solid var(--line); border-left: 2px solid var(--line-2);
   border-radius: 6px; background: var(--panel); margin-bottom: 8px; cursor: pointer;
 }
 .issue:hover { background: var(--panel-2); }
@@ -273,11 +275,11 @@ a.stmtref:hover { color: var(--text); text-decoration: none; }
 /* a named argument: the quiet label in front of the value, and #n when nothing names it */
 .kw { color: var(--dim); font: 10.5px/1 var(--mono); letter-spacing: 0.03em; }
 .kw.off { color: var(--faint); }
-.colon { color: var(--line-2); }
+.colon { color: var(--text); }
 .sig { color: var(--dim); font: 11px/1 var(--mono); }
 .sig.off { color: var(--faint); }
 .aswritten { margin: 7px 0 0; font: 11px/1.5 var(--mono); color: var(--faint); }
-.paren, .comma { color: var(--line-2); }
+.paren, .comma { color: var(--text); }
 .legend .ent { font-family: inherit; font-size: 11px; }
 .hash { font: 11px/1.6 var(--mono); color: var(--dim); overflow-wrap: anywhere; }
 .legend-list { display: grid; gap: 7px; font-size: 13px; color: var(--dim); }
@@ -388,4 +390,169 @@ a.stmtref:hover { color: var(--text); text-decoration: none; }
 /* a number is a row with a value instead of a name */
 .num { color: var(--warn); font-family: var(--mono); font-size: 0.94em; }
 a.num:hover { color: var(--text); text-decoration: none; }
+
+/* ---- search: what the box is offering ---- */
+.hits {
+  position: absolute; top: calc(100% + 6px); right: 0; width: 340px; z-index: 30;
+  background: var(--panel); border: 1px solid var(--line-2); border-radius: 10px; padding: 4px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+.hit {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 9px;
+  width: 100%; text-align: left; cursor: pointer;
+  border: 1px solid transparent; border-radius: 7px; background: none; padding: 6px 9px;
+}
+.hit:hover, .hit.on { background: var(--panel-2); border-color: var(--line); }
+.hit .k {
+  grid-row: span 2; align-self: center;
+  font: 9.5px/1 var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint);
+}
+.hit .l { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hit .m { font: 11px/1.35 var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- a field: its statements as a table ---- */
+.vals { width: 100%; border-collapse: collapse; }
+.vals th {
+  padding: 6px 10px; text-align: left; border-bottom: 1px solid var(--line);
+  font: 10px/1 var(--mono); letter-spacing: 0.07em; text-transform: uppercase; color: var(--faint);
+}
+.vals th.off { text-transform: none; color: var(--text); }
+.vals td {
+  padding: 7px 10px; border-bottom: 1px solid var(--line);
+  font-size: 13px; vertical-align: top; overflow-wrap: anywhere;
+}
+.vals td:empty::after { content: "—"; color: var(--text); }
+.vals tbody tr { cursor: pointer; }
+.vals tbody tr:hover { background: var(--panel-2); }
+.vals tbody tr.warn td { border-bottom-color: #4b3a22; }
+
+/* ---- the map ----
+   The database is already a graph: a circle is a row, a diamond is a row that is a
+   statement, and a line is one row naming another. Nothing is derived and nothing is
+   hidden - except the things no statement names, which sit in a parked row until asked
+   for, because a map is about the edges. */
+body.view-graph .side { display: none; }
+body.view-graph .main { grid-template-columns: minmax(0, 1fr); }
+.detail.graphing { padding: 0; overflow: hidden; position: relative; }
+
+.gwrap {
+  position: absolute; inset: 0; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 32%, #10151b 0%, #0b0d10 74%);
+}
+.gcanvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.gcanvas.grabbing { cursor: grabbing; }
+
+.gnode { cursor: pointer; }
+.gnode circle { fill: #161c23; stroke: #38455a; stroke-width: 1.3; }
+.gnode.number circle { stroke: #6d5327; }
+.gnode.statement rect { fill: hsl(var(--h) 36% 42% / 0.6); stroke: hsl(var(--h) 44% 64% / 0.92); stroke-width: 1.1; }
+.gnode:hover circle { stroke: var(--accent); }
+.gnode:hover rect { stroke: #eaf6ee; }
+
+.gnode text {
+  font: 11px var(--sans); fill: #ffffff; text-anchor: middle;
+  paint-order: stroke; stroke: #0b0d10; stroke-width: 3.2px; stroke-linejoin: round;
+  transition: opacity 0.14s;
+}
+/* every word on the map is white; the diamond's colour already says whose verb it is */
+.gnode.statement text { font: 9.5px var(--mono); fill: #ffffff; letter-spacing: 0.02em; }
+.gnode.number text { fill: var(--warn); }
+/* a name only where there is room for it: the map stays readable zoomed out */
+.gcanvas:not(.named) .gnode text { opacity: 0; }
+.gcanvas:not(.named) .gnode.focus text { opacity: 1; }
+
+.glink { stroke-width: 1; stroke-linecap: round; transition: opacity 0.16s; }
+.glink.verb { stroke-dasharray: 3 4; stroke-width: 0.9; }
+.gnode.dim { opacity: 0.12; }
+.glink.dim { opacity: 0.06; }
+.gnode.parked { display: none; }
+/* room for one name, not two: the loser is still there on hover and in the panel */
+.gnode.crowded text { opacity: 0; }
+.gnode.crowded.focus text { opacity: 1; }
+
+/* ---- the walk ----
+   Click a row and the map keeps only that row and the rows that name it; click one of
+   those and the next layer joins. What you have walked through stays on screen, so the
+   route up is still there to walk back down. */
+.gnode.outside, .glink.outside { display: none; }
+.gnode.trunk circle {
+  fill: #1d2a24; stroke: var(--accent); stroke-width: 2;
+}
+.gnode.trunk rect { stroke: #eaf6ee; stroke-width: 1.8; }
+.gnode.next circle, .gnode.next rect { stroke-dasharray: 2.5 2.5; }
+.gnode.next:hover circle, .gnode.next:hover rect { stroke-dasharray: none; }
+.glink.trail { stroke: #8fd0a8 !important; stroke-width: 1.8; }
+
+.gtrail {
+  position: absolute; top: 14px; left: 14px; right: 362px; z-index: 3;
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  max-width: 640px; padding: 7px 10px; border-radius: 10px;
+  background: rgba(18, 22, 27, 0.92); border: 1px solid var(--line-2);
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45); backdrop-filter: blur(8px);
+}
+.gtrail[hidden] { display: none; }
+.gt-cap { font: 10.5px var(--mono); color: var(--faint); }
+.gt-step {
+  border: 1px solid var(--line-2); background: var(--panel-2); color: var(--dim);
+  border-radius: 6px; padding: 2px 7px; cursor: pointer;
+  font: 11px/1.5 var(--mono); max-width: 220px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.gt-step:hover { color: var(--text); background: var(--panel-3); }
+.gt-step.on { color: #ffffff; border-color: #2c5a43; background: #1d3b2c; }
+.gt-arrow { color: var(--text); font-style: normal; }
+
+.gpanel {
+  position: absolute; top: 14px; right: 14px; width: 334px; max-height: calc(100% - 84px);
+  overflow: auto; z-index: 3;
+  background: rgba(18, 22, 27, 0.95); border: 1px solid var(--line-2);
+  border-radius: 10px; padding: 12px 14px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55); backdrop-filter: blur(8px);
+}
+.gp-head { display: flex; align-items: center; justify-content: space-between; }
+.gp-head .crumb { margin: 0; }
+.gx {
+  border: 0; background: none; color: var(--faint); cursor: pointer;
+  font-size: 16px; line-height: 1; padding: 0 2px;
+}
+.gx:hover { color: var(--text); }
+.gp-name { margin: 6px 0 0; font-size: 19px; letter-spacing: -0.1px; overflow-wrap: anywhere; }
+.gp-name.expr { font: 13px/1.55 var(--mono); color: var(--text); overflow-wrap: anywhere; }
+.gp-name.num { color: var(--warn); font-family: var(--mono); }
+.gp-def { margin: 6px 0 0; font-size: 13px; color: var(--text); overflow-wrap: anywhere; }
+.gp-def.missing { color: var(--faint); font-style: italic; }
+.gp-sub { margin-top: 8px; font: 11px/1.6 var(--mono); color: var(--faint); }
+.gp-list { margin-top: 8px; display: grid; gap: 2px; }
+.gp-item {
+  display: grid; gap: 1px; text-align: left; cursor: pointer;
+  border: 1px solid transparent; border-radius: 6px; background: none;
+  padding: 5px 7px; font-size: 12.5px; min-width: 0;
+}
+.gp-item:hover { background: var(--panel-2); border-color: var(--line); }
+.gp-item.dead { cursor: default; }
+.gp-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-hint { font: 10.5px/1.35 var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gp-empty { font-size: 12px; color: var(--faint); padding: 6px 0; }
+.gp-open { display: inline-block; margin-top: 10px; font-size: 12px; }
+
+.glegend {
+  position: absolute; left: 14px; bottom: 14px; z-index: 3;
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  font-size: 11px; color: var(--faint);
+  background: rgba(11, 13, 16, 0.78); border: 1px solid var(--line);
+  border-radius: 999px; padding: 6px 12px;
+}
+.gli { display: inline-flex; align-items: center; gap: 6px; }
+.gli.faint { color: var(--text); }
+.gli .dot { width: 8px; height: 8px; border-radius: 50%; background: #161c23; border: 1.4px solid #38455a; }
+.gli .diamond { width: 8px; height: 8px; border-radius: 1px; background: hsl(150 36% 45%); transform: rotate(45deg); }
+.gli .line { width: 16px; height: 1px; background: #3c4a5c; }
+.gli .line.verb { background: none; border-top: 1px dashed #3c4a5c; }
+.gsep { width: 1px; height: 14px; background: var(--line); }
+.gchip {
+  border: 1px solid var(--line-2); background: var(--panel-2); color: var(--dim);
+  border-radius: 999px; padding: 3px 9px; font-size: 11px; cursor: pointer;
+}
+.gchip:hover { color: var(--text); background: var(--panel-3); }
+.gchip.on { color: #ffffff; border-color: #2c5a43; background: #1d3b2c; }
 

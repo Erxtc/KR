@@ -24,6 +24,9 @@ property_ = create_entity("property")
 value_ = create_entity("value")
 year = create_entity("year")
 gdp = create_entity("gdp")
+unit = create_entity("unit")
+
+gdp_unit_year = gdp.f(unit, year)
 
 # Parameter definitions
 object_object = object_.f(object_)
@@ -36,7 +39,8 @@ year_year = year.f(year)
 object_sweden = object_object.f(sweden)
 class_country = class_class.f(country)
 
-instance_of_.f(object_sweden, class_country)
+object_instance_of_class = instance_of_.f(object_object, class_class)
+object_instance_of_class.f(object_sweden, class_country)
 
 # Country has GDP
 class_has_property = has_property.f(class_, property_)
@@ -72,10 +76,28 @@ object_property_has_value.f(
 )
 
 
-object_countries = class_class.f(country).out(instance_of_)
+object_countries = class_country.out(object_instance_of_class, [object_object])
 print("object_countries", [country.toStr() for country in object_countries])
-# return
-# print("countries", [country.toStr() for country in countries])
+
+countries = [
+    object_country.in_(
+        object_,
+    )
+    for object_country in object_countries
+]
+
+print("countries", [country.toStr() for country in countries])
+country_properties = class_country.out(class_has_property, [property_property])
+
+print([x.toStr() for x in country_properties])
+country_properties = [
+    object_country.out(object_property_has_value) for object_country in object_countries
+]
+
+print("country_properties", country_properties)
+print([x.toStr() for x in country_properties[0]])
+
+# country_properties = class_country.out(class_has_property, [property_property])
 
 # properties_values = get_relations(
 #     object_property_has_value,

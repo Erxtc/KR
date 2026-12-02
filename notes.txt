@@ -5,6 +5,7 @@ Anti insider trading
 For .chemical, it should be able to absorb default conditions, like temperature X, whatever the default currently is, and copy the default assumptions, not just relate as the default can change
 
 Can be used by governments, if someone realizes a restaurant may not be as clean as a score suggests they can vote against it
+Libertarian paternalism
 
 Chemical reaction (entity_Class) has:
 	Chemical1
@@ -24,3 +25,6 @@ temperature -> chemical1_temp & chemical2_temp
 
 
 
+Humanity grows stronger because despite each brain starting from scratch at birth, we write it down in books. Books have regular pointers, words, but we are trying to easily point to everything.
+ r/dataisbeautiful
+ 

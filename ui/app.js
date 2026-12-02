@@ -19,11 +19,13 @@ const S = {
   view: "statements",
   sel: null, // {kind: "thing"|"statement"|"issue", id}
   filter: "",
+  hits: [], // what the search box is offering, in order
+  hit: -1, // which of them is under the arrow keys
   mode: "call", // how a statement is drawn: verb(name: argument) or verb(argument)
   dialog: "thing", // what the new-thing dialog is currently making
 };
 
-const VIEWS = ["statements", "relations", "classes", "things", "gaps"];
+const VIEWS = ["graph", "statements", "relations", "classes", "things", "gaps"];
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) =>
@@ -210,6 +212,7 @@ function go(kind, id) {
 
 function renderChrome() {
   const d = S.data;
+  $("#nGraph").textContent = d.counts.rows;
   $("#nStatements").textContent = d.counts.statements;
   $("#nRelations").textContent = verbs().length;
   $("#nClasses").textContent = classes().length;
@@ -227,7 +230,7 @@ function renderChrome() {
   mode.title =
     S.mode === "call" ? "drawn as a function of its named arguments — click for the plain call" : "drawn as a plain call — click for named arguments";
 
-  const composing = S.view === "statements" || S.view === "relations";
+  const composing = S.view === "statements" || S.view === "relations" || S.view === "graph";
   $("#newBtn").textContent = composing ? "＋ state a relation" : "＋ new thing";
 
   const n = d.counts;
@@ -328,6 +331,77 @@ function renderList() {
       </div>`;
     })
     .join("");
+}
+
+/* ---------- search: any row, by name or by what it says ---------- */
+
+function searchHits() {
+  const q = S.filter.trim().toLowerCase();
+  if (!q) return [];
+  const hits = [];
+  const kindOfThing = (e) => (e.type === "number" ? "number" : e.verbs ? "verb" : e.members ? "class" : "thing");
+
+  for (const e of things()) {
+    const name = String(e.name).toLowerCase();
+    const definition = String(e.definition || "").toLowerCase();
+    if (!name.includes(q) && !definition.includes(q)) continue;
+    hits.push({
+      rank: name === q ? 0 : name.startsWith(q) ? 1 : 2,
+      kind: kindOfThing(e),
+      id: e.id,
+      open: "thing",
+      label: e.name,
+      meta: e.definition || "",
+    });
+  }
+
+  for (const s of statements()) {
+    if (!`${s.str || ""} ${s.label}`.toLowerCase().includes(q)) continue;
+    hits.push({
+      rank: 2,
+      kind: "statement",
+      id: s.id,
+      open: "statement",
+      label: s.str || s.label,
+      meta: `${s.args.length} argument${s.args.length === 1 ? "" : "s"}`,
+    });
+  }
+
+  // the shortest of the best first: typing "swed" should offer Sweden before Sweden's GDP
+  return hits.sort((a, b) => a.rank - b.rank || a.label.length - b.label.length).slice(0, 8);
+}
+
+function hideHits() {
+  S.hits = [];
+  S.hit = -1;
+  const box = $("#hits");
+  box.hidden = true;
+  box.innerHTML = "";
+}
+
+function renderHits() {
+  const box = $("#hits");
+  S.hits = searchHits();
+  if (!S.hits.length) return hideHits();
+  if (S.hit >= S.hits.length) S.hit = S.hits.length - 1;
+  box.innerHTML = S.hits
+    .map(
+      (h, i) => `<button type="button" class="hit${i === S.hit ? " on" : ""}" data-hit="${i}">
+        <span class="k">${esc(h.kind)}</span>
+        <span class="l">${esc(h.label)}</span>
+        <span class="m">${esc(h.meta)}</span></button>`
+    )
+    .join("");
+  box.hidden = false;
+}
+
+function openHit(index) {
+  const h = S.hits[index];
+  if (!h) return;
+  hideHits();
+  // on the map a hit is a row to walk to; anywhere else it is a page
+  if (S.view === "graph" && typeof Graph !== "undefined" && Graph.focus(h.id)) return;
+  go(h.open, h.id);
 }
 
 /* ---------- detail ---------- */
@@ -448,6 +522,7 @@ function classesHTML() {
 function statementHTML(s) {
   const verb = s.verb_kind === "thing" ? thingById(s.verb_id) : null;
   const named = statementsWith(s.id);
+  const values = statementsOf(s.id); // what is stated with this row as its verb: its field
   const sig = sigOf(s);
   const slots = s.args
     .map(
@@ -507,6 +582,7 @@ function statementHTML(s) {
       : `<div class="sect note">No arguments: this asserts nothing.</div>`,
     `<span class="hint">a set — the order is how they were written, not what they mean</span>`
   )}
+  ${values.length ? fieldHTML(s, values) : ""}
   ${section(
     "identity",
     1,
@@ -515,6 +591,68 @@ function statementHTML(s) {
       <br>This row is also an entity, with id <span class="hash">${esc(s.id)}</span>. Another statement can take it as an argument — that is how one claim becomes something the file can talk about.</p>`
   )}
   ${section("named by", named.length, named.length ? `<div class="stmts">${named.map(stmtCard).join("")}</div>` : `<div class="sect note">No statement takes this one as an argument.</div>`)}`;
+}
+
+/* ---------- a field: one row per statement, one column per argument ---------- */
+
+/** An argument read short: a name, a number, or the sentence a statement was written as. */
+function cellText(a) {
+  if (!a) return "";
+  if (a.kind === "gone") return "?" + a.id.slice(-6);
+  if (a.kind === "statement") {
+    const s = statementById(a.id);
+    return s ? s.str || s.label : a.label;
+  }
+  return a.name == null ? String(a.number) : a.name;
+}
+
+function cellHTML(a) {
+  const text = esc(cellText(a));
+  if (a.kind === "gone") return `<span class="gone">${text}</span>`;
+  if (a.kind === "statement") return `<a class="stmtref" href="#/statement/${a.id}">${text}</a>`;
+  return a.name == null ? `<a class="num" href="#/thing/${a.id}">${text}</a>` : link(a.id, a.name, "ent");
+}
+
+/**
+ * A verb with arguments is a field, and its statements are that field's values: one row
+ * each, one column per argument, headed by what the file calls that argument when it
+ * says so and by position when it does not.
+ */
+function valuesHTML(rows, names, hint) {
+  const columns = Math.max(rows.reduce((most, s) => Math.max(most, s.args.length), 0), names.length);
+  const head = Array.from(
+    { length: columns },
+    (_, i) => `<th${names[i] ? "" : ' class="off"'}>${esc(names[i] || `#${i + 1}`)}</th>`
+  ).join("");
+
+  const body = [...rows]
+    .sort((a, b) => cellText(a.args[0]).localeCompare(cellText(b.args[0])))
+    .map((s) => {
+      const cells = Array.from({ length: columns }, (_, i) => `<td>${s.args[i] ? cellHTML(s.args[i]) : ""}</td>`).join("");
+      return `<tr${stmtWarn(s) ? ' class="warn"' : ""} data-act="open-statement" data-id="${s.id}">${cells}</tr>`;
+    })
+    .join("");
+
+  return section(
+    "values",
+    rows.length,
+    `<table class="vals"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`,
+    `<span class="hint">${esc(hint)} · one row per statement</span>`
+  );
+}
+
+/** The field a verb states, column for column. */
+function fieldHTML(field, rows) {
+  // a statement field hands its own arguments down as the columns; a bare verb has a
+  // declaration if the file made one, and positions if it did not
+  const sig = field.args ? null : sigOfThing(field.id);
+  const names = field.args ? field.args.map(cellText) : sig ? sig.roles : [];
+  const hint = field.args
+    ? "the field's arguments, one column each"
+    : sig
+      ? `declared (${sig.roles.join(", ")}) by ${sig.from_label}`
+      : "arguments not declared, so they read by position";
+  return valuesHTML(rows, names, hint);
 }
 
 function thingHTML(e) {
@@ -563,7 +701,11 @@ function thingHTML(e) {
   ${instancesHTML(e, instances)}
   ${isAHTML(e, inClasses)}
   ${signatureSection(e, asVerb)}
-  ${section("used as a verb", asVerb.length, card(asVerb, "Nothing uses it as a verb."))}
+  ${
+    asVerb.length
+      ? fieldHTML(e, asVerb)
+      : section("used as a verb", 0, `<div class="sect note">Nothing uses it as a verb.</div>`)
+  }
   ${section("named as an argument", asArg.length, card(asArg, "No statement names it."))}`;
 }
 
@@ -691,9 +833,30 @@ function toast(message, bad = false) {
 
 function render() {
   renderChrome();
+  const detail = $("#detail");
+  const mapping = S.view === "graph" && typeof Graph !== "undefined";
+  document.body.classList.toggle("view-graph", mapping);
+  if (mapping) {
+    // the map is its own surface: no list beside it, and no page to scroll
+    if (!detail.classList.contains("graphing")) {
+      Graph.unmount();
+      detail.innerHTML = "";
+      detail.classList.add("graphing");
+    }
+    Graph.mount(detail, S.data);
+    Graph.filter(S.filter);
+    return;
+  }
+  graphOff();
   renderList();
-  $("#detail").innerHTML = detailHTML();
-  $("#detail").scrollTop = 0;
+  detail.innerHTML = detailHTML();
+  detail.scrollTop = 0;
+}
+
+function graphOff() {
+  if (typeof Graph === "undefined") return;
+  Graph.unmount();
+  $("#detail").classList.remove("graphing");
 }
 
 /* ---------- composing a relation ---------- */
@@ -1033,15 +1196,18 @@ async function buildReaction() {
 /* ---------- events ---------- */
 
 document.addEventListener("click", async (e) => {
+  if (!e.target.closest(".search")) hideHits();
   const tab = e.target.closest(".tab");
   if (tab) {
     go(tab.dataset.view);
     return;
   }
   if (e.target.closest("#newBtn")) {
-    if (S.view === "statements" || S.view === "relations") {
+    if (S.view === "statements" || S.view === "relations" || S.view === "graph") {
       const verb = S.view === "relations" && S.sel ? thingById(S.sel.id) : null;
-      openComposer(verb ? verb.id : null);
+      // on the map, the row you selected is the first argument of what you state next
+      const picked = S.view === "graph" && typeof Graph !== "undefined" ? Graph.selection() : null;
+      openComposer(verb ? verb.id : null, picked && picked.label ? [picked.label] : []);
     } else {
       openThingDialog();
     }
@@ -1145,7 +1311,31 @@ document.addEventListener("keydown", (e) => {
 
 $("#q").addEventListener("input", (e) => {
   S.filter = e.target.value;
-  renderList();
+  S.hit = -1;
+  renderHits();
+  if (S.view === "graph" && typeof Graph !== "undefined") Graph.filter(S.filter);
+  else renderList();
+});
+
+$("#q").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    if (!S.hits.length) return;
+    e.preventDefault();
+    S.hit = (S.hit + (e.key === "ArrowDown" ? 1 : -1) + S.hits.length) % S.hits.length;
+    renderHits();
+  } else if (e.key === "Enter") {
+    if (!S.hits.length) return;
+    e.preventDefault();
+    openHit(S.hit < 0 ? 0 : S.hit);
+  } else if (e.key === "Escape") {
+    hideHits();
+    e.target.blur();
+  }
+});
+
+$("#hits").addEventListener("click", (e) => {
+  const hit = e.target.closest("[data-hit]");
+  if (hit) openHit(Number(hit.dataset.hit));
 });
 
 $("#composer").addEventListener("close", () => {
