@@ -1,9 +1,13 @@
 model a chemistry equation ✅
 Add numbers as entities ✅
+Queryable ✅
 
-Queryable
+Make a market where the probability distribution is the distribution of the population from 2020-2050
+
 represent and compare 2 countries
 Validation of a type
+Function notation
+logic notation
 
 Render extensions
 assumptions

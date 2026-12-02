@@ -7,6 +7,10 @@ For .chemical, it should be able to absorb default conditions, like temperature 
 Can be used by governments, if someone realizes a restaurant may not be as clean as a score suggests they can vote against it
 Libertarian paternalism
 
+Become trusted market resolver
+
+Model how much of the increase was caused by targeting the measurement itself (Saying an artist will reach x monthly listeners then advertising for him)
+
 Chemical reaction (entity_Class) has:
 	Chemical1
 	Chemical2
@@ -22,7 +26,7 @@ Chemical reaction has:
 
 So you can choose specific environments. We should also be able to say
 temperature -> chemical1_temp & chemical2_temp
-
+Universal database uncovering all of realities latent variables
 
 
 Humanity grows stronger because despite each brain starting from scratch at birth, we write it down in books. Books have regular pointers, words, but we are trying to easily point to everything.
