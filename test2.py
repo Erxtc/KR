@@ -110,6 +110,8 @@ condition = greater_than_or_equal.f(
 )
 
 market = argmin.f(domain.f(t), function.f(condition))
+# argmin(t, population(region: Estonia, t) >= 2_000_000)
+# t=1718-1720
 
 print(market.toStr(6))
 

@@ -9,6 +9,22 @@ Libertarian paternalism
 
 Become trusted market resolver
 
+Market for best medical advice given conditions (image cdns for xray/)
+Net economic effects given input conditions
+Extended graph view rows for filling out data rows
+Mathematics market view
+
+Describing laws, what the next steps should be given a case
+law_case(input: case(url('')) )
+
+P(next_economic_conditions | current_economic_conditions)
+
+P(next_policy | current policies of a country)
+
+# UI to make markets with functions, showing the params and different function types
+
+Expand table to all equations for functions
+
 Model how much of the increase was caused by targeting the measurement itself (Saying an artist will reach x monthly listeners then advertising for him)
 
 Chemical reaction (entity_Class) has:
@@ -32,3 +48,8 @@ Universal database uncovering all of realities latent variables
 Humanity grows stronger because despite each brain starting from scratch at birth, we write it down in books. Books have regular pointers, words, but we are trying to easily point to everything.
  r/dataisbeautiful
  
+Best 
+
+Would other planets be more or less prone to wars
+
+

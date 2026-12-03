@@ -84,6 +84,8 @@ sweden_expression = equal.f(
     ro.f(value_),
 )
 
+# value_ = population(year, region: Estonia)
+
 sweden_2030_population_market = market.f(
     function.f(sweden_expression), estimate.f(value_)
 )
