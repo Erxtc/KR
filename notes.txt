@@ -52,4 +52,7 @@ Best
 
 Would other planets be more or less prone to wars
 
+World map extension gui for world data, like gdp 2020-2100
+Policy on economics, measure variables, like how many people will smoke weed, be schizo, also bet how off the actual scores will be from the real ones months before (Options style),
+
 

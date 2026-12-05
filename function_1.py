@@ -11,6 +11,7 @@ greater_than_or_equal = greater_than_or_equal.f(lo, ro)
 
 variable = create_entity("variable")
 argmin = create_entity("argmin")
+argmax = create_entity("argmax")
 domain = create_entity("domain")
 set = create_entity("set")
 function = create_entity("function")
@@ -24,6 +25,7 @@ domain = domain.f(variable, set)
 
 function_ = function.f(function.f(function), input, output)
 argmin = argmin.f(domain, expression)
+argmax = argmax.f(domain, expression)
 
 # Market
 market = create_entity("market")
@@ -55,7 +57,7 @@ time = unix_ms.f(unix_ms)
 region = region.f(region)
 
 
-function_ = function.f(function, input, output)
+function_ = function.f(function, input)
 
 population_func = function_.f(population, input.f(time, region))
 population_func_output = function_.f(
@@ -138,7 +140,120 @@ continuous = continuous.f(
 
 equivalent_under = create_entity("equivalent_under")
 
+
 equivalent_under.f(
     expression.f(equal_condition),
     expression.f(greater_condition),
 )
+
+function_ = function.f(function, input, output)
+probability = get_entity("p")
+given = get_entity("lo|ro")
+
+probability = function.f(probability)
+
+case_facts = create_entity("case_facts")
+case_outcome = create_entity("case_outcome")
+law_case = create_entity("law_case")
+
+years = create_entity("years")
+jail_time = create_entity("jail_time")
+fine = create_entity("fine")
+
+# Can either predict the individual mutually exclusive outcomes, like fine, years in jail, but gets more complicated for more extensive things like multiple people going to jail
+# So, can say, n people going to jail, and to predict each person, you could spawn in names by buying them, anyone could add any name on KR anyways,
+#
+
+law_case = law_case.f(
+    input,
+    output,
+)
+# Estimate in grid row
+
+law_case.f(
+    input.f(),
+    output.f(
+        jail_time.f(
+            variable.f(estimate.f(unix_ms)),
+        ),
+    ),
+)
+
+# Laws broken
+# bet on a specific persons story/bet, select one,
+
+input_law_case = input.f(law_case)
+output_law_case = output.f(law_case)
+law_case.f()
+
+given = given.f(lo, ro)
+given.f(
+    lo.f(input_law_case),
+    ro.f(output_law_case),
+)
+
+probability.f(output_law_case, input_law_case)
+# Calculable by math from estimates of row above
+
+p = function.f(function_.f(given))
+
+# Calculable
+
+medical_treatment = get_entity("medical_treatment")
+medical_case = create_entity("medical_case")
+best_medical_treatment = create_entity('best_medical_treatment')
+
+given.f(lo.f(medical_treatment), ro.f(medical_case))
+
+best_medical_treatment = function_.f(best_medical_treatment, medical_case.f(medical_case))
+best_medical_treatment.f(medical_case.f(
+	create_entity('image##')
+))
+
+# Estimate human anatomy region / position
+# Say for each value
+
+medical_state = create_entity('medical_state')
+medical_state_index = create_entity('medical_state_index')
+
+medical_state_index = function_.f(medical_state_index, medical_state, output)
+
+medical_row = create_entity('medical_row')
+row = medical_row.f(medical_state, medical_treatment, medical_outcome)
+# P(medical_outcome | medical_treatment)
+
+best_medical_treatment = argmax.f(
+	domain.f(
+		variable.f(create_entity('T')),
+		set.f(medical_treatment)
+    ),
+    expression.f(
+		given.f(
+			lo.f(variable.f(medical_state_index.f(medical_state.f(outcome)), output)),
+			ro.f(medical_state),
+        )
+    )
+)
+
+medicine = create_entity('medicine')
+
+
+# \[
+# T^* = \underset{T \in \mathcal{T}}{\arg\max}
+# \ \mathbb{E}[U(O)\mid C,T]
+# \]
+
+
+Categorical, 
+|3|
+|2|
+|3|
+
+specific type of therapy
+specific type of physiotherapy
+specific excercises
+
+therapy
+
+
+market.f(medical_treatment)

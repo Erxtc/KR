@@ -26,3 +26,18 @@ Only set properties for a class once. Then to build that class, fetch that class
 or
 
 Only set the properties the properties for a class in a new sqlite table
+
+# Multiple Liquidity Pools:
+To create a new project, set a pool for best contractor for doing x,
+First make a pool for new project, and some plans for the project
+Let people select those plans for the next stage of the project,
+Let people set what the next pools and options should be, make each decision run for like a month.
+LP/MM Chooses what next,
+You can also start working on things to execute next given an option
+
+UI Page for pools/markets/databases/things by a person
+
+
+# 
+Proxy Oracle to a latent variable
+

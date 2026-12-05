@@ -1,0 +1,43 @@
+{
+  "name": "src",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "concurrently -k \"vite\" \"bun --watch src/server/index.ts\"",
+    "dev:web": "vite",
+    "dev:api": "bun --watch src/server/index.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "version": "^11.7.0",
+      "onFail": "download"
+    }
+  },
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@hono/zod-validator": "^0.9.1",
+    "@solidjs/web": "^2.0.4",
+    "@tsrx/solid": "^0.4.19",
+    "hono": "^4.13.23",
+    "solid-js": "^2.0.4",
+    "sql.js": "^1.17.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tsrx/prettier-plugin": "^0.7.24",
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/bun": "^1.4.5",
+    "@types/sql.js": "^1.16.1",
+    "concurrently": "^10.1.0",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

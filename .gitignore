@@ -20,3 +20,6 @@ ui/.*.log
 
 .env
 /users
+
+ui/node_modules/*
+kr.*

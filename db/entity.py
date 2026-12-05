@@ -3,13 +3,12 @@ from __future__ import annotations
 from typing import Literal, overload
 from uuid import UUID
 
-from sqlalchemy import exists
-from sqlalchemy.orm import aliased
-from sqlmodel import select
-
 from db import key
 from db.db import get_session
 from db.schema import Entity, RelationArgument, Type
+from sqlalchemy import exists
+from sqlalchemy.orm import aliased
+from sqlmodel import select
 
 
 class EntityNotFoundError(Exception):
@@ -113,11 +112,12 @@ def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
         session.add(relation)
         session.flush()
 
-        for argument in arguments:
+        for i, argument in enumerate(arguments):
             session.add(
                 RelationArgument(
                     relation_id=relation.id,
                     entity_id=argument.id,
+                    index=i,
                 )
             )
 

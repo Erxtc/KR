@@ -140,7 +140,7 @@ class Entity(SQLModel, table=True):
         return matches[0]
 
     def in_(self, parameter: Entity) -> Entity:
-        from db.entity import get_edge
+        from db.entity import get_edges
 
         return get_edge(self, parameter)
 
@@ -158,6 +158,7 @@ class RelationArgument(SQLModel, table=True):
     __tablename__ = "relation_argument"
 
     id: UUID = Field(default_factory=uuid7, primary_key=True)
+    index: float = Field(index=True)
 
     entity_id: UUID = Field(foreign_key="entity.id")
     relation_id: UUID = Field(foreign_key="entity.id")
