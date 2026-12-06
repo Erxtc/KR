@@ -65,7 +65,7 @@ def get_entity(
             statement = select(Entity).where(Entity.name == target)
 
         elif isinstance(target, (float, int)):
-            statement = select(Entity).where(Entity.value == float(target))
+            statement = select(Entity).where(Entity.name == str(target))
 
         elif arguments is None:
             statement = select(Entity).where(Entity.definition == target.definition)
@@ -213,12 +213,9 @@ def toStr(entity: Entity, depth: int = 0) -> str:
     if depth < 0:
         return "..."
 
-    # Primitive entities
-    if entity.type == Type.str:
+    # Primitive entities: the name is the value
+    if entity.type in (Type.str, Type.number):
         return entity.name or "?"
-
-    if entity.type == Type.number:
-        return str(entity.value)
 
     # Relationship entities
     if entity.type == Type.relationship:

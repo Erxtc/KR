@@ -32,7 +32,6 @@ class Entity(SQLModel, table=True):
         sa_column=Column(Integer, nullable=False, default=Type.str),
     )
 
-    value: float | None = Field(default=None, index=True)
     name: str | None = Field(default=None, index=True)
     definition: str | None = Field(default=None, unique=True)
 
@@ -57,17 +56,14 @@ class Entity(SQLModel, table=True):
             (
                 type = 0
                 AND name IS NOT NULL
-                AND definition IS NOT NULL
-                AND value IS NULL
                 AND arguments_hash IS NULL
                 AND relation_type_id IS NULL
             )
             OR
             (
                 type = 1
-                AND name IS NULL
+                AND name IS NOT NULL
                 AND definition IS NULL
-                AND value IS NOT NULL
                 AND arguments_hash IS NULL
                 AND relation_type_id IS NULL
             )
@@ -76,7 +72,6 @@ class Entity(SQLModel, table=True):
                 type = 2
                 AND name IS NULL
                 AND definition IS NULL
-                AND value IS NULL
                 AND arguments_hash IS NOT NULL
                 AND relation_type_id IS NOT NULL
             )
@@ -175,3 +170,11 @@ class RelationArgument(SQLModel, table=True):
             "relation_id",
         ),
     )
+
+
+class Cache(SQLModel, table=True):
+    """The answer to a call, kept so the ui can skip the round trip."""
+
+    query: str = Field(primary_key=True)
+    cached_at: int
+    results: str

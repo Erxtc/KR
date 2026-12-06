@@ -1,8 +1,8 @@
 import { Hono } from "hono";
-import { entitiesRoute } from "./api/entities";
+import { callRoute } from "./api/call";
 
 const app = new Hono()
-	.route("/api/entities", entitiesRoute);
+	.route("/api/call", callRoute);
 
 export type AppType = typeof app;
 

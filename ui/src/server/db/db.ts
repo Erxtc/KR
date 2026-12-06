@@ -1,21 +1,23 @@
 import { Database } from "bun:sqlite";
-import { resolve } from "node:path";
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
-import { createStatements } from "../../shared/db/statements";
+import { createDatabase } from "../../shared/db";
+import type { SqlValue } from "../../shared/db";
 
-const dbPath = resolve(import.meta.dir, "../../../kr.sqlite");
+const path = resolve(import.meta.dir, "../../../../kr.sqlite");
 
-if (!existsSync(dbPath)) {
-  throw new Error(`Database not found: ${dbPath}`);
+if (!existsSync(path)) {
+	throw new Error(`Database not found: ${path}`);
 }
 
-const db = new Database(dbPath);
+const sqlite = new Database(path);
 
-db.exec("PRAGMA foreign_keys = ON");
-db.exec("PRAGMA journal_mode = WAL");
-db.exec("PRAGMA busy_timeout = 5000");
+sqlite.exec("PRAGMA foreign_keys = ON");
+sqlite.exec("PRAGMA journal_mode = WAL");
+sqlite.exec("PRAGMA busy_timeout = 5000");
 
-export const statements = createStatements(db);
-export { db };
-
+export const db = createDatabase({
+	query: <T>(sql: string) => sqlite.query<T, SqlValue[]>(sql),
+	exec: (sql: string) => sqlite.exec(sql),
+});

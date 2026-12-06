@@ -1,8 +1,8 @@
 import { createSignal, For, Show } from 'solid-js'
-import { api } from './api'
 import { EntityNode } from './EntityNode.tsrx'
+import { db } from './db'
 
-import type { Entity } from '../shared/db/types'
+import type { Entity } from '../shared/db'
 
 export function MathPage() @{
 	const [query, setQuery] = createSignal('function')
@@ -27,24 +27,11 @@ export function MathPage() @{
 		setError('')
 
 		try {
-			const response = await api.api.entities.search.$post({
-				json: {
-					query: value.trim(),
-					limit: 50,
-					offset: 0,
-				},
-			})
-
-			if (!response.ok) {
-				throw new Error('Failed to search entities')
-			}
-
-			const data = await response.json()
-			console.log(data)
+			const found = await db.search(value.trim())
 
 			// Prevent re-rendering during debounce
 			if (currentRequest === requestId) {
-				setResults(data.entities)
+				setResults(found)
 			}
 		} catch (err) {
 			if (currentRequest === requestId) {
@@ -68,6 +55,11 @@ export function MathPage() @{
 			void search(value)
 		}, 300)
 	}
+
+	// The first search runs once the first render is done.
+	queueMicrotask(() => {
+		void search(query())
+	})
 
 	<>
 		<main class='explorer'>

@@ -1,13 +1,27 @@
-import { createStatements } from "../../shared/db/statements";
+import { api } from "../api";
+import { EntityNotFoundError, createDatabase } from "../../shared/db";
+import type { Api } from "../../shared/db";
 import { createBrowserDatabase } from "./sqlite";
 
-export async function initializeClientDb() {
-	const db = await createBrowserDatabase();
+const call: Api = {
+	call: async (request) => {
+		const response = await api.api.call.$post({ json: request });
 
-	const statements = createStatements(db);
+		if (!response.ok) {
+			throw new EntityNotFoundError(
+				request.name === "getEntity" ? request.params.target : request.name,
+			);
+		}
 
-	return {
-		db,
-		statements,
-	};
+		return response.json();
+	},
+};
+
+export async function createClientDatabase() {
+	return createDatabase(await createBrowserDatabase(), {
+		sync: true,
+		api: call,
+	});
 }
+
+export const db = await createClientDatabase();

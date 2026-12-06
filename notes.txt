@@ -55,4 +55,8 @@ Would other planets be more or less prone to wars
 World map extension gui for world data, like gdp 2020-2100
 Policy on economics, measure variables, like how many people will smoke weed, be schizo, also bet how off the actual scores will be from the real ones months before (Options style),
 
+Game launcher/installer, with people votes
+best restaurants in city X
 
+Needs to follow legal:
+What if it's just best restaurants in city x and the bad ones are naturually ranked on the bottom0-

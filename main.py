@@ -22,7 +22,7 @@ def create_entity(entity: Entity | str | float) -> Entity:
         entity = (
             entity
             if isinstance(entity, Entity)
-            else Entity(value=entity, type=Type.number)
+            else Entity(name=str(entity), type=Type.number)
             if isinstance(entity, (float, int))
             else Entity(name=entity, definition=entity, type=Type.str)
         )

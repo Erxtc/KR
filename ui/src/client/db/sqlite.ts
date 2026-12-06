@@ -1,10 +1,12 @@
 import initSqlJs, { type Database } from "sql.js";
+import wasm from "sql.js/dist/sql-wasm.wasm?url";
 
 import type {
 	DatabaseAdapter,
 	SqlValue,
 	Statement,
 } from "../../shared/db/types";
+import { schema } from "../../shared/db/statements";
 
 const STORAGE_KEY = "kr.sqlite";
 
@@ -66,6 +68,12 @@ function createAdapter(database: Database): DatabaseAdapter {
 	return {
 		flush,
 
+		exec(sql: string) {
+			database.run(sql);
+
+			void flush();
+		},
+
 		query<T = unknown>(sql: string): Statement<T> {
 			return {
 				get(...params: SqlValue[]) {
@@ -112,7 +120,7 @@ function createAdapter(database: Database): DatabaseAdapter {
 
 export async function createBrowserDatabase(): Promise<DatabaseAdapter> {
 	const SQL = await initSqlJs({
-		locateFile: (file) => `/${file}`,
+		locateFile: () => wasm,
 	});
 
 	const saved = await loadDatabase();
@@ -122,6 +130,7 @@ export async function createBrowserDatabase(): Promise<DatabaseAdapter> {
 		: new SQL.Database();
 
 	database.run("PRAGMA foreign_keys = ON");
+	database.run(schema);
 
 	const adapter = createAdapter(database);
 

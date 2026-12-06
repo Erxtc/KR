@@ -1,28 +1,24 @@
-import { createDatabase } from "./db";
+import { db } from "../server/db/db";
 
-const database = createDatabase(db);
+const sweden = await db.entity("Sweden");
+const population = await db.entity("population");
+const swedenById = await db.entity(sweden.id);
 
-// Get entities
-const sweden = database.entity("Sweden");
-const population = database.entity("population");
+console.log(sweden === swedenById);
 
-// Get a relationship
-const relation = database.relation(
-	relationType,
-	[sweden, population],
-);
+const args = sweden.getArguments();
+console.log(args);
 
-// Access arguments
-const country = relation.argument(0);
-const property = relation.argument("property");
+sweden.argument(0);
 
-// Access entity data
-console.log(country?.name);
-console.log(country?.definition);
-console.log(property?.name);
-
-// Access all arguments
-for (const argument of relation.arguments) {
-	console.log(argument.name);
+for (const relation of sweden.relations()) {
+	console.log(relation.relationType?.name);
 }
 
+for (const instance of population.instances()) {
+	console.log(instance.arguments.length);
+}
+
+for (const entity of await db.search("swe")) {
+	console.log(entity.name);
+}

@@ -1,199 +1,203 @@
+import type { Statements } from "./query";
 import type {
-  EntityRow,
-  EdgeRow,
-  RelationArgumentRow,
-  DatabaseAdapter,
+	DatabaseAdapter,
+	EntityRow,
+	RelationArgumentRow,
+	Sql,
+	SqlValue,
+	Statement,
 } from "./types";
 
-export function createStatements(db: DatabaseAdapter) {
-  const entity = {
-    byId: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE id = ?
-      LIMIT 1
-    `),
+const idPattern = /^[0-9a-f]{32}$/;
 
-    byIds: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE id IN (SELECT value FROM json_each(?))
-    `),
+function isId(value: string): boolean {
+	return idPattern.test(value);
+}
 
-    byName: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE name = ?
-      LIMIT 1
-    `),
+function escapeLike(value: string): string {
+	return value
+		.replaceAll("\\", "\\\\")
+		.replaceAll("%", "\\%")
+		.replaceAll("_", "\\_");
+}
 
-    byValue: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE value = ?
-      LIMIT 1
-    `),
+const related = `
+	WITH one(id) AS (SELECT ?),
+	related(id) AS (
+		SELECT id FROM one
+		UNION
+		SELECT relation_id FROM relation_argument, one WHERE entity_id = one.id
+		UNION
+		SELECT entity_id FROM relation_argument, one WHERE relation_id = one.id
+		UNION
+		SELECT entity.id FROM entity, one WHERE relation_type_id = one.id
+		UNION
+		SELECT entity.relation_type_id FROM entity, one
+		WHERE entity.id IN (
+			SELECT relation_id FROM relation_argument, one WHERE entity_id = one.id
+		)
+	)
+`;
 
-    byDefinition: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE definition = ?
-      LIMIT 1
-    `),
+export const schema = `
+	CREATE TABLE IF NOT EXISTS entity (
+		id TEXT PRIMARY KEY,
+		type INTEGER NOT NULL,
+		name TEXT,
+		definition TEXT,
+		relation_type_id TEXT,
+		arguments_hash TEXT,
+		signature TEXT,
+		public_key TEXT
+	);
 
-    byArgumentsHash: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE type = 2
-        AND relation_type_id = ?
-        AND arguments_hash = ?
-      LIMIT 1
-    `),
+	CREATE TABLE IF NOT EXISTS relation_argument (
+		relation_id TEXT NOT NULL,
+		entity_id TEXT NOT NULL,
+		"index" REAL NOT NULL,
+		PRIMARY KEY (relation_id, entity_id)
+	);
 
-    insert: db.query(`
-      INSERT INTO entity (
-        id, type, relation_type_id, arguments_hash
-      )
-      VALUES (?, 2, ?, ?)
-    `),
-  };
+	CREATE TABLE IF NOT EXISTS cache (
+		query TEXT PRIMARY KEY,
+		cached_at INTEGER NOT NULL,
+		results TEXT NOT NULL
+	);
+`;
 
-  const argument = {
-    insert: db.query(`
-      INSERT INTO relation_argument (
-        id, relation_id, entity_id, "index"
-      )
-      VALUES (?, ?, ?, ?)s
-    `),
+export function createStatements(adapter: DatabaseAdapter): Statements {
+	const compiled = new Map<string, Statement<unknown>>();
 
-    byRelation: db.query<RelationArgumentRow>(`
-      SELECT *
-      FROM relation_argument
-      WHERE relation_id = ?
-      ORDER BY "index", id
-    `),
+	const compile = <T>(text: string): Statement<T> => {
+		const known = compiled.get(text) as Statement<T> | undefined;
 
-    byRelations: db.query<EdgeRow>(`
-      SELECT
-        ra.relation_id,
-        ra."index",
-        e.*
-      FROM relation_argument ra
-      JOIN entity e ON e.id = ra.entity_id
-      WHERE ra.relation_id IN (
-        SELECT value FROM json_each(?)
-      )
-      ORDER BY ra.relation_id, ra."index", ra.id
-    `),
+		if (known) return known;
 
-    matchingArgument: db.query<EntityRow>(`
-      SELECT e.*
-      FROM relation_argument ra
-      JOIN entity e ON e.id = ra.entity_id
-      WHERE ra.relation_id = ?
-        AND e.relation_type_id = ?
-    `),
-  };
+		const statement = adapter.query<T>(text);
 
-  const relation = {
-    containing: db.query<EntityRow>(`
-      SELECT DISTINCT r.*
-      FROM relation_argument ra
-      JOIN entity r ON r.id = ra.relation_id
-      WHERE ra.entity_id IN (
-        SELECT value FROM json_each(?)
-      )
-        AND r.type = 2
-      ORDER BY r.id
-    `),
+		compiled.set(text, statement);
 
-    instances: db.query<EntityRow>(`
-      SELECT *
-      FROM entity
-      WHERE type = 2
-        AND relation_type_id = ?
-      ORDER BY id
-    `),
+		return statement;
+	};
 
-    outputs: db.query<EntityRow>(`
-      SELECT DISTINCT output.*
-      FROM entity r
-      JOIN relation_argument matching
-        ON matching.relation_id = r.id
-      JOIN relation_argument output_arg
-        ON output_arg.relation_id = r.id
-      JOIN entity output
-        ON output.id = output_arg.entity_id
-      WHERE r.relation_type_id = ?
-        AND matching.entity_id IN (
-          SELECT value FROM json_each(?)
-        )
-        AND output.relation_type_id IN (
-          SELECT value FROM json_each(?)
-        )
-      ORDER BY output.id
-    `),
+	const sql = <T>(text: string, values: SqlValue[] = []): Sql<T> => ({
+		all: () => compile<T>(text).all(...values),
+		run: () => {
+			compile<T>(text).run(...values);
+		},
+	});
 
-    outputsGrouped: db.query<{
-      input_id: string;
-      entity_id: string;
-    }>(`
-      SELECT DISTINCT
-        matching.entity_id AS input_id,
-        output.id AS entity_id
-      FROM entity r
-      JOIN relation_argument matching
-        ON matching.relation_id = r.id
-      JOIN relation_argument output_arg
-        ON output_arg.relation_id = r.id
-      JOIN entity output
-        ON output.id = output_arg.entity_id
-      WHERE r.relation_type_id = ?
-        AND matching.entity_id IN (
-          SELECT value FROM json_each(?)
-        )
-        AND output.id NOT IN (
-          SELECT value FROM json_each(?)
-        )
-      ORDER BY matching.entity_id, output.id
-    `),
-  };
+	const byId = (id: string) =>
+		sql<EntityRow>("SELECT * FROM entity WHERE id = ? LIMIT 1", [id]);
 
-  const cache = {
-    init: db.query(`
-      CREATE TABLE IF NOT EXISTS entity_cache (
-        entity_id TEXT PRIMARY KEY REFERENCES entity(id) ON DELETE CASCADE,
-      cached_at INTEGER NOT NULL
-      );
-  
-      CREATE INDEX IF NOT EXISTS ix_entity_cache_cached_at
-      ON entity_cache(cached_at);
-  `),
+	const byName = (name: string) =>
+		sql<EntityRow>("SELECT * FROM entity WHERE name = ? LIMIT 1", [name]);
 
-    get: db.query<{ cached_at: number }>(`
-        SELECT cached_at
-        FROM entity_cache
-        WHERE entity_id = ?
-        LIMIT 1
-    `),
+	const insertEntity = (row: EntityRow): void => {
+		sql(`
+			INSERT OR REPLACE INTO entity (
+				id, type, name, definition,
+				relation_type_id, arguments_hash, signature, public_key
+			)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		`, [
+			row.id,
+			row.type,
+			row.name,
+			row.definition,
+			row.relation_type_id,
+			row.arguments_hash,
+			row.signature,
+			row.public_key,
+		]).run();
+	};
 
-    set: db.query(`
-        INSERT INTO entity_cache (entity_id, cached_at)
-        VALUES (?, ?)
-        ON CONFLICT(entity_id)
-        DO UPDATE SET cached_at = excluded.cached_at
-    `),
+	const insertArgument = (row: RelationArgumentRow): void => {
+		sql(`
+			INSERT OR REPLACE INTO relation_argument (
+				relation_id, entity_id, "index"
+			)
+			VALUES (?, ?, ?)
+		`, [row.relation_id, row.entity_id, row.index]).run();
+	};
 
-    remove: db.query(`
-        DELETE FROM entity_cache
-        WHERE entity_id = ?
-    `),
-  };
+	return {
+		getEntity: ({ target }) => (isId(target) ? byId(target) : byName(target)),
 
-  return {
-    entity,
-    argument,
-    relation,
-    cache,
-  };
+		search: ({ query, limit, offset }) => {
+			const match = `%${escapeLike(query)}%`;
+
+			return sql<EntityRow>(`
+				SELECT *
+				FROM entity
+				WHERE (
+						name LIKE ? ESCAPE '\\'
+						OR definition LIKE ? ESCAPE '\\'
+					)
+				ORDER BY name
+				LIMIT ? OFFSET ?
+			`, [match, match, limit, offset]);
+		},
+
+		arguments: id => sql<EntityRow>(`
+			SELECT entity.*
+			FROM relation_argument
+			JOIN entity
+				ON entity.id = relation_argument.entity_id
+			WHERE relation_argument.relation_id = ?
+			ORDER BY relation_argument."index", relation_argument.entity_id
+		`, [id]),
+
+		relations: id => sql<EntityRow>(`
+			SELECT DISTINCT relation.*
+			FROM relation_argument
+			JOIN entity AS relation
+				ON relation.id = relation_argument.relation_id
+			WHERE relation_argument.entity_id = ?
+				AND relation.type = 2
+			ORDER BY relation.id
+		`, [id]),
+
+		instances: id => sql<EntityRow>(`
+			SELECT *
+			FROM entity
+			WHERE type = 2
+				AND relation_type_id = ?
+			ORDER BY id
+		`, [id]),
+
+		entities: id => sql<EntityRow>(`
+			${related}
+			SELECT * FROM entity WHERE id IN (SELECT id FROM related)
+		`, [id]),
+
+		edges: id => sql<RelationArgumentRow>(`
+			${related}
+			SELECT relation_id, entity_id, "index"
+			FROM relation_argument
+			WHERE relation_id IN (SELECT id FROM related)
+		`, [id]),
+
+		write(patch) {
+			for (const row of patch.entities) insertEntity(row);
+
+			for (const row of patch.arguments) insertArgument(row);
+		},
+
+		cache: {
+			read: key =>
+				sql<{ cached_at: number }>(
+					"SELECT cached_at FROM cache WHERE query = ? LIMIT 1",
+					[key],
+				).all()[0] ?? null,
+
+			write: (key, at, patch) => sql(`
+				INSERT INTO cache (query, cached_at, results)
+				VALUES (?, ?, ?)
+				ON CONFLICT(query) DO UPDATE SET
+					cached_at = excluded.cached_at,
+					results = excluded.results
+			`, [key, at, JSON.stringify(patch)]).run(),
+		},
+	};
 }

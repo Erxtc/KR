@@ -1,24 +1,19 @@
 import { createSignal, For, Show } from 'solid-js'
-import { api } from './api'
+import { db } from './db'
 
-import type { Entity, RelationInstance, RelationArgument } from '../shared/db/types'
+import type { Entity } from '../shared/db'
 
 interface Props {
 	entity: Entity
-	relationType?: Entity
 	depth?: number
 	path?: string[]
 }
 
-const MAX_DEPTH = 8
-const PAGE_SIZE = 50
-
 function entityName(entity: Entity): string {
 	switch (entity.type) {
 		case 0:
-			return entity.name
 		case 1:
-			return String(entity.value)
+			return entity.name ?? ''
 		case 2:
 			return `Relationship ${entity.id.slice(0, 8)}`
 	}
@@ -34,19 +29,12 @@ export function EntityNode(props: Props) @{
 
 		if (!fetched()) {
 			setFetched(true)
-			const response = await api.api.entities[':id'].instances.$get({
-				param: { id: props.entity.id },
-				query: { limit: '50', offset: '0' },
-			})
+			const entity = await db.entity(props.entity.id)
 
-			if (!response.ok) {
-				throw new Error('')
-			}
-			console.log('(await response.json()).instances', (await response.json()).instances)
-
-			setResults((await response.json()).instances)
+			setResults(entity.relations())
 		}
 	}
+	console.log('entity.arguments', results())
 
 	<>
 		<div class='entity-node'>
@@ -54,13 +42,20 @@ export function EntityNode(props: Props) @{
 				{(expanded() && '▼') || '▶︎'}
 				{entityName(props.entity)}
 			</p>
-		</div>
 
-		<Show when={expanded()}>
-			<div>
-				<table> {} </table>
-			</div>
-		</Show>
-		<div></div>
+			<Show when={expanded()}>
+				<div style={'margin-left: 2rem;'}>
+					<p> Relations: </p>
+					<input> </input>
+					<For each={results()}>
+						{entity => (
+							<>
+								<p> {entity.arguments} </p>
+							</>
+						)}
+					</For>
+				</div>
+			</Show>
+		</div>
 	</>
 }
