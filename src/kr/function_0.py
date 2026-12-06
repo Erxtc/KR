@@ -1,4 +1,4 @@
-from main import create_entity, get_entity
+from kr.main import create_entity, get_entity
 
 # Math
 lo = create_entity("LO")

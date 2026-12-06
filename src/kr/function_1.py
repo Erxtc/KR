@@ -1,4 +1,4 @@
-from main import create_entity, get_entity
+from kr.main import create_entity, get_entity
 
 # Math
 lo = create_entity("LO")
@@ -74,7 +74,7 @@ sweden_population_2030 = population_func.f(
 condition = equal.f(lo.f(sweden_population_2030), ro.f(variable))
 # User submits
 market.f(expression.f(condition), estimate.f(variable))
-liquidity_pools = get_entity("liquidity_pools")
+liquidity_pools = create_entity("liquidity_pools")
 
 # Server submits
 x = market.f(
@@ -201,41 +201,38 @@ p = function.f(function_.f(given))
 
 medical_treatment = get_entity("medical_treatment")
 medical_case = create_entity("medical_case")
-best_medical_treatment = create_entity('best_medical_treatment')
+best_medical_treatment = create_entity("best_medical_treatment")
 
 given.f(lo.f(medical_treatment), ro.f(medical_case))
 
-best_medical_treatment = function_.f(best_medical_treatment, medical_case.f(medical_case))
-best_medical_treatment.f(medical_case.f(
-	create_entity('image##')
-))
+best_medical_treatment = function_.f(
+    best_medical_treatment, medical_case.f(medical_case)
+)
+best_medical_treatment.f(medical_case.f(create_entity("image##")))
 
 # Estimate human anatomy region / position
 # Say for each value
 
-medical_state = create_entity('medical_state')
-medical_state_index = create_entity('medical_state_index')
+medical_state = create_entity("medical_state")
+medical_state_index = create_entity("medical_state_index")
 
 medical_state_index = function_.f(medical_state_index, medical_state, output)
 
-medical_row = create_entity('medical_row')
+medical_row = create_entity("medical_row")
 row = medical_row.f(medical_state, medical_treatment, medical_outcome)
 # P(medical_outcome | medical_treatment)
 
 best_medical_treatment = argmax.f(
-	domain.f(
-		variable.f(create_entity('T')),
-		set.f(medical_treatment)
-    ),
+    domain.f(variable.f(create_entity("T")), set.f(medical_treatment)),
     expression.f(
-		given.f(
-			lo.f(variable.f(medical_state_index.f(medical_state.f(outcome)), output)),
-			ro.f(medical_state),
+        given.f(
+            lo.f(variable.f(medical_state_index.f(medical_state.f(outcome)), output)),
+            ro.f(medical_state),
         )
-    )
+    ),
 )
 
-medicine = create_entity('medicine')
+medicine = create_entity("medicine")
 
 
 # \[
@@ -244,16 +241,16 @@ medicine = create_entity('medicine')
 # \]
 
 
-Categorical, 
-|3|
-|2|
-|3|
+# Categorical,
+# |3|
+# |2|
+# |3|
 
-specific type of therapy
-specific type of physiotherapy
-specific excercises
+# specific type of therapy
+# specific type of physiotherapy
+# specific excercises
 
-therapy
+# therapy
 
 
 market.f(medical_treatment)

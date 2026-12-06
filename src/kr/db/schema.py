@@ -82,13 +82,13 @@ class Entity(SQLModel, table=True):
 
     def f(self, *arguments: Entity) -> Entity:
         """Create a relationship using this entity as its relation type."""
-        from db.entity import f
+        from kr.db.entity import f
 
         return f(self, list(arguments))
 
     def edges(self) -> list[Entity]:
         """Get the arguments of this relationship."""
-        from db.entity import get_edges
+        from kr.db.entity import get_edges
 
         return get_edges([self])[self.id]
 
@@ -103,7 +103,7 @@ class Entity(SQLModel, table=True):
 
     def relations(self, relation_type: Entity | None = None) -> list[Entity]:
         """Get relationship instances containing this entity."""
-        from db.entity import get_relation_instances
+        from kr.db.entity import get_relation_instances
 
         return get_relation_instances(self, relation_type)
 
@@ -112,7 +112,7 @@ class Entity(SQLModel, table=True):
         relation: Entity,
         object_type: Entity,
     ) -> list[Entity]:
-        from db.entity import get_relations
+        from kr.db.entity import get_relations
 
         return get_relations(relation, [object_type.f(self)])
 
@@ -120,7 +120,7 @@ class Entity(SQLModel, table=True):
         return self.relation_type_id == relation_type.id
 
     def toStr(self, depth: int = 2) -> str:
-        from db.entity import toStr
+        from kr.db.entity import toStr
 
         return toStr(self, depth)
 
@@ -135,7 +135,7 @@ class Entity(SQLModel, table=True):
         return matches[0]
 
     def in_(self, parameter: Entity) -> Entity:
-        from db.entity import get_edges
+        from kr.db.entity import get_edges
 
         return get_edge(self, parameter)
 
@@ -144,7 +144,7 @@ class Entity(SQLModel, table=True):
         relation: Entity,
         get_param: list[Entity] | None = None,
     ) -> list[Entity]:
-        from db.entity import get_relations
+        from kr.db.entity import get_relations
 
         return get_relations(relation, [self], get_param)
 

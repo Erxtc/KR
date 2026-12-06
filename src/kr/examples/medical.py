@@ -1,0 +1,35 @@
+from kr.examples.lib import (
+    a_given_b,
+    argmax,
+    best_medical_treatment,
+    create_entity,
+    domain,
+    expression,
+    lo,
+    medical_state,
+    medical_state_index,
+    medical_treatment,
+    output,
+    ro,
+    set,
+    variable,
+)
+
+outcome = create_entity("outcome")
+
+# There can be 2 approaches to specify a market
+# estimate()
+
+
+best_medical_treatment = argmax.f(
+    domain.f(variable.f(create_entity("T")), set.f(medical_treatment)),
+    expression.f(
+        a_given_b.f(
+            lo.f(variable.f(medical_state_index.f(medical_state.f(outcome)), output)),
+            ro.f(medical_state),
+        )
+    ),
+)
+
+
+print(best_medical_treatment.toStr(6))

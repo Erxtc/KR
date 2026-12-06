@@ -1,4 +1,4 @@
-from db.entity import (
+from kr.db.entity import (
     f,
     f_many,
     get_edges,
@@ -6,8 +6,8 @@ from db.entity import (
     get_relations_grouped,
     get_single_edges,
 )
-from db.schema import Entity, Type
-from main import create_entity, get_entity
+from kr.db.schema import Entity, Type
+from kr.main import create_entity, get_entity
 
 # Math
 lo = create_entity("LO")

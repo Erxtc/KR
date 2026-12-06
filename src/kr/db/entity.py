@@ -3,16 +3,55 @@ from __future__ import annotations
 from typing import Literal, overload
 from uuid import UUID
 
-from db import key
-from db.db import get_session
-from db.schema import Entity, RelationArgument, Type
 from sqlalchemy import exists
 from sqlalchemy.orm import aliased
 from sqlmodel import select
 
+from kr.db import key
+from kr.db.db import get_session
+from kr.db.schema import Entity, RelationArgument, Type
+
 
 class EntityNotFoundError(Exception):
     pass
+
+
+def create_entity(entity: Entity | str | float, check: bool = True) -> Entity:
+    with get_session() as session:
+        if check and (exists := get_entity(entity, error=False, create=False)):
+            return exists
+
+        entity = (
+            entity
+            if isinstance(entity, Entity)
+            else Entity(name=str(entity), type=Type.number)
+            if isinstance(entity, (float, int))
+            else Entity(name=entity, definition=entity, type=Type.str)
+        )
+
+        session.add(entity)
+        session.commit()
+        session.refresh(entity)
+
+        return entity
+
+
+def create_relation_type(relation_type: Entity) -> Entity:
+    with get_session() as session:
+        relation_type = create_entity(relation_type)
+
+        is_ = get_entity("is")
+        relation = get_entity("relation")
+
+        f(
+            relation_type=is_,
+            arguments=[relation_type, relation],
+        )
+
+        session.commit()
+        session.add(relation_type)
+
+        return relation_type
 
 
 @overload
@@ -20,7 +59,8 @@ def get_entity(
     target: str | float | Entity,
     /,
     *,
-    check: Literal[True] = True,
+    error: Literal[True] = True,
+    create: bool = True,
 ) -> Entity: ...
 
 
@@ -29,7 +69,8 @@ def get_entity(
     target: str | float | Entity,
     /,
     *,
-    check: Literal[False],
+    error: Literal[False],
+    create: bool = True,
 ) -> Entity | None: ...
 
 
@@ -39,7 +80,8 @@ def get_entity(
     arguments: list[Entity],
     /,
     *,
-    check: Literal[True] = True,
+    error: Literal[True] = True,
+    create: bool = True,
 ) -> Entity: ...
 
 
@@ -49,7 +91,8 @@ def get_entity(
     arguments: list[Entity],
     /,
     *,
-    check: Literal[False],
+    error: Literal[False],
+    create: bool = True,
 ) -> Entity | None: ...
 
 
@@ -58,7 +101,8 @@ def get_entity(
     arguments: list[Entity] | None = None,
     /,
     *,
-    check: bool = True,
+    error: bool = False,
+    create: bool = True,
 ) -> Entity | None:
     with get_session() as session:
         if isinstance(target, str):
@@ -84,8 +128,11 @@ def get_entity(
 
         entity = session.exec(statement).first()
 
-        if check and entity is None:
-            raise EntityNotFoundError(f"Entity {target} not found")
+        if entity is None:
+            if create:
+                create_entity(target, check=False)
+            if error:
+                raise EntityNotFoundError(f"Entity {target} not found")
 
         return entity
 
@@ -99,7 +146,7 @@ def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
     )
 
     with get_session() as session:
-        existing = get_entity(relation_type, arguments, check=False)
+        existing = get_entity(relation_type, arguments, error=False)
         if existing:
             return existing
 
@@ -213,11 +260,9 @@ def toStr(entity: Entity, depth: int = 0) -> str:
     if depth < 0:
         return "..."
 
-    # Primitive entities: the name is the value
     if entity.type in (Type.str, Type.number):
         return entity.name or "?"
 
-    # Relationship entities
     if entity.type == Type.relationship:
         with get_session() as session:
             relation_type = session.get(Entity, entity.relation_type_id)
@@ -274,7 +319,6 @@ def get_relations_grouped(
     if not parameter_ids:
         return {}
 
-    # Preserve every input, including those with no matches.
     result_dict = {parameter_id: [] for parameter_id in parameter_ids}
 
     if get_params is not None and not get_params:

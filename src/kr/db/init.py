@@ -1,6 +1,6 @@
-from db.db import create_db
-from db.schema import Entity
-from main import create_entity, create_relation_type
+from kr.db.db import create_db
+from kr.db.entity import create_entity, create_relation_type
+from kr.db.schema import Entity
 
 create_db()
 

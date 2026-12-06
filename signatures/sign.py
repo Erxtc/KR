@@ -8,9 +8,9 @@ import rfc8785
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from db.db import get_session
-from db.schema import Entity
-from main import create_entity, f, get_entity
+from kr.db.db import get_session
+from kr.db.schema import Entity
+from kr.main import create_entity, f, get_entity
 
 
 def hash_entity(entity: Entity) -> str:

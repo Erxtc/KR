@@ -7,7 +7,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import (
     Ed25519PrivateKey,
 )
 
-from main import create_entity, f
+from kr.main import create_entity, f
 
 
 def create_user() -> dict[Literal["private_key", "public_key"], str]:

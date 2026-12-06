@@ -1,5 +1,5 @@
-from expression import instance_of, schema
-from main import create_entity, f, get_entity
+from kr.expression import instance_of, schema
+from kr.main import create_entity, f, get_entity
 
 property = create_entity("property")
 property_value = f(property, [get_entity("value")])
