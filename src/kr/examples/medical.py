@@ -1,3 +1,4 @@
+from kr.examples.latex import to_latex
 from kr.examples.lib import (
     a_given_b,
     argmax,
@@ -33,3 +34,4 @@ best_medical_treatment = argmax.f(
 
 
 print(best_medical_treatment.toStr(6))
+print(to_latex(best_medical_treatment))

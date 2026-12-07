@@ -1,3 +1,0 @@
-class Market:
-    x: int
-

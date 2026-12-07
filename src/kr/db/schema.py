@@ -92,6 +92,19 @@ class Entity(SQLModel, table=True):
 
         return get_edges([self])[self.id]
 
+    def relation(self) -> Entity:
+        if self.type != Type.relationship or self.relation_type_id is None:
+            raise ValueError("Not relationship")
+
+        from kr.db.entity import get_relation_by_id
+
+        relation = get_relation_by_id(self.relation_type_id)
+
+        if relation is None:
+            raise ValueError("Relation not found")
+
+        return relation
+
     def edge(self) -> Entity:
         """Get exactly one argument."""
         edges = self.edges()
@@ -115,9 +128,6 @@ class Entity(SQLModel, table=True):
         from kr.db.entity import get_relations
 
         return get_relations(relation, [object_type.f(self)])
-
-    def is_type(self, relation_type: Entity) -> bool:
-        return self.relation_type_id == relation_type.id
 
     def toStr(self, depth: int = 2) -> str:
         from kr.db.entity import toStr

@@ -222,6 +222,11 @@ def get_relations(
         return session.exec(statement).all()
 
 
+def get_relation_by_id(id: UUID) -> Entity | None:
+    with get_session() as session:
+        return session.get(Entity, id)
+
+
 def get_edges(
     relations: list[Entity],
 ) -> dict[UUID, list[Entity]]:
@@ -238,6 +243,7 @@ def get_edges(
             Entity.id == RelationArgument.entity_id,
         )
         .where(RelationArgument.relation_id.in_(relation_ids))
+        .order_by(RelationArgument.index)
     )
 
     with get_session() as session:

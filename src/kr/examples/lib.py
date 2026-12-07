@@ -22,7 +22,7 @@ expression = create_entity("expression")
 set = set.f(set)
 domain = domain.f(variable, set)
 
-function_fi = function.f(function.f(function), input, output)
+function_fi = function.f(function, input, output)
 argmin = argmin.f(domain, expression)
 argmax = argmax.f(domain, expression)
 
