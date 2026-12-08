@@ -23,6 +23,7 @@ set = set.f(set)
 domain = domain.f(variable, set)
 
 function_fi = function.f(function, input, output)
+
 argmin = argmin.f(domain, expression)
 argmax = argmax.f(domain, expression)
 
@@ -52,13 +53,47 @@ value_ = value_.f(value_)
 start_time = start_time.f(unix_ms)
 end_time = end_time.f(unix_ms)
 time_range = time_range.f(start_time, end_time)
-time = unix_ms.f(unix_ms)
-region = region.f(region)
+time = unix_ms
+implies = create_entity("implies")
+antecedent = create_entity("antecedent")
+consequent = create_entity("consequent")
+and_ = create_entity("and")
 
+implies_ = implies.f(antecedent, consequent)
+
+# rule = implies.f(
+#     and_.f(
+#         instance_of.f(x, country),
+#         located_in.f(x, y),
+#     ),
+#     geographical_entity.f(x),
+# )
+
+function = get_entity("function")
+input = get_entity("input")
 
 function_fi = function.f(function, input)
 
+# {
+# 	function: {
+#         function, input, output
+#     },
+# 	function: {
+#         population, input: {time, region}, output
+#     }
+# }
+# ===
+# {
+# function: {
+#   function: population,
+#   input: {
+#    time, region
+#   },
+# }
+
+
 population_func = function_fi.f(population, input.f(time, region))
+
 liquidity_pools = get_entity("liquidity_pools")
 probability = get_entity("p")
 a_given_b = get_entity("|")

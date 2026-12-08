@@ -1,7 +1,6 @@
-from kr.db.entity import get_entity
 from kr.db.schema import Entity
-from kr.db.tests.test import create_test, register
-from kr.examples.lib import function, function_fi, input, output
+from kr.db.tests.test import register
+from kr.examples.lib import function_fi, population_func
 
 
 @register
@@ -14,10 +13,10 @@ def to_json(entity: Entity):
 
     variable_names: list[Entity] = []
     relations: list[Entity] = []
-    json = f"{relation.name}: {{\n"
-    print(json)
-
-    print("edges", args)
+    if relation.name is None:
+        json = f"{to_json(relation)}: {{\n"
+    else:
+        json = f"{relation.name}: {{\n"
 
     for arg in args:
         if arg.name:
@@ -25,17 +24,19 @@ def to_json(entity: Entity):
             json += f"{arg.name},\n"
         else:
             relations.append(arg)
-            json += f": {to_json(arg)}"
+            json += f"{to_json(arg)}"
 
-    json += ""
+    json += "}"
 
-    print("json", json)
+    return json
 
 
 # country = get_entity("country")
 # country_ = country.f(country)
 # x = country_.f(sweden)
 # country(sweden)
-to_json(function_fi)
-
-create_test(to_json.__name__, {"entity": function_fi}, to_json(function_fi))
+a = to_json(function_fi)
+print(a)
+print("----")
+b = to_json(population_func)
+print(b)
