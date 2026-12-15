@@ -103,12 +103,12 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 		`, [
 			row.id,
 			row.type,
-			row.name,
-			row.definition,
-			row.relation_type_id,
-			row.arguments_hash,
-			row.signature,
-			row.public_key,
+			row.name ?? null,
+			row.definition ?? null,
+			row.relation_type_id ?? null,
+			row.arguments_hash ?? null,
+			row.signature ?? null,
+			row.public_key ?? null,
 		]).run();
 	};
 

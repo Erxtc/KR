@@ -47,9 +47,6 @@ class Entity(SQLModel, table=True):
         index=True,
     )
 
-    signature: str | None = Field(default=None, index=True)
-    public_key: str | None = Field(default=None, index=True)
-
     __table_args__ = (
         CheckConstraint(
             """
@@ -147,7 +144,7 @@ class Entity(SQLModel, table=True):
     def in_(self, parameter: Entity) -> Entity:
         from kr.db.entity import get_edges
 
-        return get_edge(self, parameter)
+        return get_edges(self, parameter)
 
     def out(
         self,
@@ -183,8 +180,6 @@ class RelationArgument(SQLModel, table=True):
 
 
 class Cache(SQLModel, table=True):
-    """The answer to a call, kept so the ui can skip the round trip."""
-
     query: str = Field(primary_key=True)
     cached_at: int
     results: str

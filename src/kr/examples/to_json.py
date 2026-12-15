@@ -1,30 +1,22 @@
-from kr.db.schema import Entity
+from kr.db.schema import Entity, Type
 from kr.db.tests.test import register
-from kr.examples.lib import function_fi, population_func
+from kr.examples.lib import function_fi, sweden_pop
 
 
 @register
 def to_json(entity: Entity):
-    args = entity.edges()
-    relation = entity.relation()
-
-    if entity.name:
+    if entity.type != Type.relationship:
         return entity.name
 
-    variable_names: list[Entity] = []
-    relations: list[Entity] = []
-    if relation.name is None:
-        json = f"{to_json(relation)}: {{\n"
-    else:
-        json = f"{relation.name}: {{\n"
+    args = entity.edges()
+    # params = entity.relation().edges()
 
+    json = "{\n"
     for arg in args:
         if arg.name:
-            variable_names.append(arg)
-            json += f"{arg.name},\n"
+            json += f"{arg.name}\n"
         else:
-            relations.append(arg)
-            json += f"{to_json(arg)}"
+            json += f"{arg.relation().name}: {to_json(arg)}\n"
 
     json += "}"
 
@@ -37,6 +29,6 @@ def to_json(entity: Entity):
 # country(sweden)
 a = to_json(function_fi)
 print(a)
-print("----")
-b = to_json(population_func)
-print(b)
+print("----c")
+c = to_json(sweden_pop)
+print(c)

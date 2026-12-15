@@ -6,11 +6,13 @@ from kr.examples.lib import (
     create_entity,
     domain,
     expression,
+    greater_than,
     lo,
     medical_state,
     medical_state_index,
     medical_treatment,
     output,
+    probability,
     ro,
     set,
     variable,
@@ -32,6 +34,14 @@ best_medical_treatment = argmax.f(
     ),
 )
 
+
+probability.f(
+    greater_than.f(adult_percentile, 0.8),
+    a_given_b.f(
+        birth_percentile.f(range(0, 0.2)),
+        birth_region.f(sweden),
+    ),
+)
 
 print(best_medical_treatment.toStr(6))
 print(to_latex(best_medical_treatment))

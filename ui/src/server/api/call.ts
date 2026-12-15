@@ -22,6 +22,8 @@ function answer(request: Call): Patch | null {
 
 export const callRoute = new Hono()
 	.post("/", async (c) => {
+
+		console.log('HERE')
 		try {
 			const body = call.safeParse(await c.req.json());
 

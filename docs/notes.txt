@@ -60,3 +60,10 @@ best restaurants in city X
 
 Needs to follow legal:
 What if it's just best restaurants in city x and the bad ones are naturually ranked on the bottom0-
+
+Should law cases be deterministic, and Should law cases be deterministic as per 
+
+We want to incentivize the organization of information, to allow for others, such as law makers, to make better descisions
+
+
+Uniswap Chrome extension

@@ -4,6 +4,7 @@ lo = create_entity("LO")
 ro = create_entity("RO")
 lo_equal_ro = create_entity("=")
 greater_than_or_equal = create_entity(">=")
+greater_than = create_entity(">")
 
 equal = lo_equal_ro.f(lo, ro)
 greater_than_or_equal = greater_than_or_equal.f(lo, ro)
@@ -72,8 +73,6 @@ implies_ = implies.f(antecedent, consequent)
 function = get_entity("function")
 input = get_entity("input")
 
-function_fi = function.f(function, input)
-
 # {
 # 	function: {
 #         function, input, output
@@ -91,8 +90,13 @@ function_fi = function.f(function, input)
 #   },
 # }
 
-
-population_func = function_fi.f(population, input.f(time, region))
+sweden_pop = function.f(
+    function.f(population),
+    input.f(
+        time.f(create_entity(100)),
+        region.f(sweden),
+    ),
+)
 
 liquidity_pools = get_entity("liquidity_pools")
 probability = get_entity("p")

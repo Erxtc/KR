@@ -1,5 +1,5 @@
+from kr.db.entity import create_entity, f, get_entity
 from kr.db.schema import Entity
-from kr.main import create_entity, f, get_entity
 
 chemical = get_entity("chemical")
 chemical_reaction = get_entity("chemical_reaction")

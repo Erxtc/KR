@@ -5,7 +5,7 @@ import { createBrowserDatabase } from "./sqlite";
 
 const call: Api = {
 	call: async (request) => {
-		const response = await api.api.call.$post({ json: request });
+		const response = await api.api.index.$post({ json: request });
 
 		if (!response.ok) {
 			throw new EntityNotFoundError(
