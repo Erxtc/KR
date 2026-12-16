@@ -115,15 +115,10 @@ def get_entity(
             statement = select(Entity).where(Entity.definition == target.definition)
 
         else:
-            args_hashed = key.statement_key(
-                target.id,
-                [argument.id for argument in arguments],
-            )
-
-            statement = (
-                select(Entity)
-                .where(Entity.relation_type_id == target.id)
-                .where(Entity.arguments_hash == args_hashed)
+            # The relation type is part of what is written out, so the hash
+            # alone says which statement this is.
+            statement = select(Entity).where(
+                Entity.hash == statement_hash(target, arguments)
             )
 
         entity = session.exec(statement).first()
@@ -137,13 +132,18 @@ def get_entity(
         return entity
 
 
+def statement_hash(relation_type: Entity, arguments: list[Entity]) -> str:
+    """What this statement is, as one short name for it."""
+    return key.statement_key(
+        key.form(relation_type.form, [argument.form for argument in arguments])
+    )
+
+
 def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
     if not arguments:
         raise ValueError("a statement needs at least one argument")
 
-    args_hashed = key.statement_key(
-        relation_type.id, [argument.id for argument in arguments]
-    )
+    hashed = statement_hash(relation_type, arguments)
 
     with get_session() as session:
         existing = get_entity(relation_type, arguments, error=False)
@@ -152,7 +152,7 @@ def f(relation_type: Entity, arguments: list[Entity]) -> Entity:
 
         relation = Entity(
             relation_type_id=relation_type.id,
-            arguments_hash=args_hashed,
+            hash=hashed,
             type=Type.relationship,
         )
 
@@ -382,11 +382,7 @@ def f_many(
 
     # Validate and calculate hashes
     hashes = [
-        key.statement_key(
-            relation_type.id,
-            [argument.id for argument in arguments],
-        )
-        for arguments in arguments_list
+        statement_hash(relation_type, arguments) for arguments in arguments_list
     ]
 
     if any(not arguments for arguments in arguments_list):
@@ -397,14 +393,13 @@ def f_many(
     with get_session() as session:
         # 1. Fetch all existing relationships in one query
         statement = select(Entity).where(
-            Entity.arguments_hash.in_(unique_hashes),
-            Entity.relation_type_id == relation_type.id,
+            Entity.hash.in_(unique_hashes),
             Entity.type == Type.relationship,
         )
 
         existing = session.exec(statement).all()
 
-        relations_by_hash = {relation.arguments_hash: relation for relation in existing}
+        relations_by_hash = {relation.hash: relation for relation in existing}
 
         # 2. Create only relationships that don't exist
         new_relations: list[tuple[Entity, list[Entity]]] = []
@@ -413,7 +408,7 @@ def f_many(
             if args_hash not in relations_by_hash:
                 relation = Entity(
                     relation_type_id=relation_type.id,
-                    arguments_hash=args_hash,
+                    hash=args_hash,
                     type=Type.relationship,
                 )
 

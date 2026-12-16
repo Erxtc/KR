@@ -1,4 +1,5 @@
-import type { Statements } from "./query";
+import type { Kind, Statements } from "./query";
+import { Type } from "./types";
 import type {
 	DatabaseAdapter,
 	EntityRow,
@@ -8,16 +9,17 @@ import type {
 	Statement,
 } from "./types";
 
-const idPattern = /^[0-9a-f]{32}$/;
-const hashPattern = /^[0-9a-f]{64}$/;
-
-function isId(value: string): boolean {
-	return idPattern.test(value);
+/**
+ * An optional kind of thing to answer with. Two halves of the same filter: the
+ * clause, which stays out of the sql text when nothing was asked for, so the
+ * statement keeps one fixed shape per question, and the value to bind.
+ */
+function only(type: Kind | undefined): string {
+	return type === undefined ? "" : "AND type = ?";
 }
 
-/** A statement can be asked for by what it is, not only by id or name. */
-function isHash(value: string): boolean {
-	return hashPattern.test(value);
+function kind(type: Kind | undefined): number[] {
+	return type === undefined ? [] : [Type[type]];
 }
 
 function escapeLike(value: string): string {
@@ -68,7 +70,7 @@ export const schema = `
 		name TEXT,
 		definition TEXT,
 		relation_type_id TEXT,
-		arguments_hash TEXT,
+		hash TEXT,
 		signature TEXT,
 		public_key TEXT
 	);
@@ -86,6 +88,18 @@ export const schema = `
 		cached_at INTEGER NOT NULL,
 		results TEXT NOT NULL
 	);
+
+	/* Type alone is three values and worth little; type with name is how a
+	   filtered list is actually read, so the index carries both. */
+	CREATE INDEX IF NOT EXISTS entity_type_name ON entity (type, name);
+	CREATE INDEX IF NOT EXISTS entity_name ON entity (name);
+	CREATE UNIQUE INDEX IF NOT EXISTS entity_hash ON entity (hash);
+	CREATE INDEX IF NOT EXISTS entity_relation_type ON entity (relation_type_id);
+
+	/* Reading a statement walks one relation's arguments in order, so the
+	   order belongs in the index: otherwise every table render sorts. */
+	CREATE INDEX IF NOT EXISTS relation_argument_relation ON relation_argument (relation_id, "index");
+	CREATE INDEX IF NOT EXISTS relation_argument_entity ON relation_argument (entity_id, relation_id);
 `;
 
 export function createStatements(adapter: DatabaseAdapter): Statements {
@@ -110,20 +124,14 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 		},
 	});
 
-	const byId = (id: string) =>
-		sql<EntityRow>("SELECT * FROM entity WHERE id = ? LIMIT 1", [id]);
-
-	const byName = (name: string) =>
-		sql<EntityRow>("SELECT * FROM entity WHERE name = ? LIMIT 1", [name]);
-
 	const byHash = (hash: string) =>
-		sql<EntityRow>("SELECT * FROM entity WHERE arguments_hash = ? LIMIT 1", [hash]);
+		sql<EntityRow>("SELECT * FROM entity WHERE hash = ? LIMIT 1", [hash]);
 
 	const insertEntity = (row: EntityRow): void => {
 		sql(`
 			INSERT OR REPLACE INTO entity (
 				id, type, name, definition,
-				relation_type_id, arguments_hash, signature, public_key
+				relation_type_id, hash, signature, public_key
 			)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		`, [
@@ -132,7 +140,7 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 			row.name ?? null,
 			row.definition ?? null,
 			row.relation_type_id ?? null,
-			row.arguments_hash ?? null,
+			row.hash ?? null,
 			row.signature ?? null,
 			row.public_key ?? null,
 		]).run();
@@ -148,22 +156,51 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 	};
 
 	return {
-		getEntity: ({ target }) =>
-			isId(target) ? byId(target) : isHash(target) ? byHash(target) : byName(target),
+		/**
+		 * Whatever answers to any of these. There is no need to say which
+		 * kind of name each one is: an id, a name and a hash cannot collide,
+		 * so all three columns are simply asked at once.
+		 */
+		getEntities: ({ targets, type }) => {
+			const places = targets.map(() => "?").join(", ");
 
-		search: ({ query, limit, offset }) => {
+			return sql<EntityRow>(`
+				SELECT * FROM entity
+				WHERE (
+						id IN (${places})
+						OR name IN (${places})
+						OR hash IN (${places})
+					)
+					${only(type)}
+			`, [...targets, ...targets, ...targets, ...kind(type)]);
+		},
+
+		/**
+		 * By the name a thing shows. A str has one of its own; a statement
+		 * has none and shows its relation type's, so matching a name reaches
+		 * the statements of that name too — `function` finds `function` and
+		 * every function. The optional type then says which of them to keep.
+		 */
+		search: ({ query, limit, offset, type }) => {
 			const match = `%${escapeLike(query)}%`;
 
 			return sql<EntityRow>(`
-				SELECT *
-				FROM entity
-				WHERE (
-						name LIKE ? ESCAPE '\\'
+				WITH RECURSIVE named(id) AS (
+					SELECT id FROM entity
+					WHERE name LIKE ? ESCAPE '\\'
 						OR definition LIKE ? ESCAPE '\\'
-					)
-				ORDER BY name
+					UNION
+					SELECT entity.id
+					FROM entity
+					JOIN named ON entity.relation_type_id = named.id
+				)
+				SELECT entity.*
+				FROM entity
+				JOIN named ON named.id = entity.id
+				WHERE 1 = 1 ${only(type)}
+				ORDER BY entity.name IS NULL, entity.name
 				LIMIT ? OFFSET ?
-			`, [match, match, limit, offset]);
+			`, [match, match, ...kind(type), limit, offset]);
 		},
 
 		arguments: id => sql<EntityRow>(`
@@ -295,12 +332,12 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 
 			run: () => {
 				if (sql<EntityRow>(
-					"SELECT id FROM entity WHERE arguments_hash = ? LIMIT 1",
+					"SELECT id FROM entity WHERE hash = ? LIMIT 1",
 					[hash],
 				).all().length > 0) return;
 
 				sql(`
-					INSERT INTO entity (id, type, relation_type_id, arguments_hash)
+					INSERT INTO entity (id, type, relation_type_id, hash)
 					VALUES (?, 2, ?, ?)
 				`, [id, relationType, hash]).run();
 

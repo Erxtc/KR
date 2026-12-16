@@ -36,7 +36,10 @@ export interface EntityRow {
 	name: string | null;
 	definition: string | null;
 	relation_type_id: string | null;
-	arguments_hash: string | null;
+
+	/** What a statement is: its relation type over its set of arguments. */
+	hash: string | null;
+
 	signature: string | null;
 	public_key: string | null;
 }

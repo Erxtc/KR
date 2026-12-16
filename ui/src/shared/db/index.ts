@@ -7,9 +7,9 @@ import type {
 } from "./types";
 
 import { createStatements } from "./statements";
-import { createQuery, type Api, type Call, type DbOptions, type Query, type Statements } from "./query";
+import { createQuery, type Api, type Call, type DbOptions, type Kind, type Query, type Statements } from "./query";
 import { Entity } from "./entity";
-import { statementKey } from "./key";
+import { form, statementKey } from "./key";
 
 function newId(): string {
 	return crypto.randomUUID().replaceAll("-", "");
@@ -51,7 +51,7 @@ export class Db {
 	async statement(relationType: Entity, args: Entity[]): Promise<Entity> {
 		if (args.length === 0) throw new Error("A statement needs an argument");
 
-		const hash = await statementKey(relationType.id, args.map(({ id }) => id));
+		const hash = await statementKey(this.written(relationType, args));
 
 		await this.send({
 			name: "createStatement",
@@ -79,30 +79,24 @@ export class Db {
 		return this.map(rows);
 	}
 
+	/** What a statement over these arguments would say, written out. */
+	private written(relationType: Entity, args: Entity[]): string {
+		return form(relationType.form, args.map(argument => argument.form));
+	}
+
 	async lookup(relationType: Entity, args: Entity[]): Promise<Entity | null> {
 		if (args.length === 0) return relationType;
 
-		const hash = await statementKey(relationType.id, args.map(({ id }) => id));
+		const [found] = await this.entities([
+			await statementKey(this.written(relationType, args)),
+		]);
 
-		try {
-			return await this.entity(hash);
-		} catch {
-			return null;
-		}
+		return found ?? null;
 	}
 
-	findPatch(params: Extract<Call, { name: "findStatements" }>["params"]): Patch {
-		const entities = new Map<string, EntityRow>();
-		const args = new Map<string, RelationArgumentRow>();
-
-		for (const row of this.query({ name: "findStatements", params }).run()) {
-			const patch = this.patch(this.wrap(row));
-
-			for (const entity of patch.entities) entities.set(entity.id, entity);
-			for (const argument of patch.arguments) args.set(argument.id, argument);
-		}
-
-		return { entities: [...entities.values()], arguments: [...args.values()] };
+	/** What a call answers with: the matches and everything they are made of. */
+	answer(request: Call): Patch {
+		return this.patch(...this.map(this.query(request).run()));
 	}
 
 	/** The statement with this argument set, if it is already known here. */
@@ -114,11 +108,9 @@ export class Db {
 
 	/** The entity with this name, stated here and now if there is none. */
 	async define(name: string): Promise<Entity> {
-		try {
-			return await this.entity(name);
-		} catch {
-			return await this.create(name);
-		}
+		const [found] = await this.entities([name]);
+
+		return found ?? (await this.create(name));
 	}
 
 	/** Remove an entity and every argument row it takes part in. */
@@ -154,12 +146,38 @@ export class Db {
 		this.apply(request);
 	}
 
-	async entity(target: string | number): Promise<Entity> {
-		const entity = await this.get(target);
+	async entities(
+		targets: (string | number)[],
+		type?: Kind,
+	): Promise<(Entity | null)[]> {
+		const rows = await this.query({
+			name: "getEntities",
+			params: { targets: targets.map(String), type },
+		}).read();
+
+		return this.line(targets, this.map(rows));
+	}
+
+	async entity(target: string | number, type?: Kind): Promise<Entity> {
+		const [entity] = await this.entities([target], type);
 
 		if (!entity) throw new EntityNotFoundError(target);
 
 		return entity;
+	}
+
+	/** The answers lined up with the things that were asked for. */
+	private line(targets: (string | number)[], found: Entity[]): (Entity | null)[] {
+		const answers = new Map<string, Entity>();
+
+		for (const entity of found) {
+			answers.set(entity.id, entity);
+
+			if (entity.name !== null) answers.set(entity.name, entity);
+			if (entity.hash !== null) answers.set(entity.hash, entity);
+		}
+
+		return targets.map(target => answers.get(String(target)) ?? null);
 	}
 
 	async search(text: string, limit = 50, offset = 0): Promise<Entity[]> {
@@ -171,12 +189,13 @@ export class Db {
 		return this.map(rows);
 	}
 
+	/** The local copy, without asking anyone. */
 	findEntity(target: string | number | Entity): Entity | null {
 		if (target instanceof Entity) return target;
 
 		const [row] = this.query({
-			name: "getEntity",
-			params: { target: String(target) },
+			name: "getEntities",
+			params: { targets: [String(target)] },
 		}).run();
 
 		return row ? this.wrap(row) : null;
@@ -194,27 +213,26 @@ export class Db {
 		return this.map(this.statements.instances(relationType.id).all());
 	}
 
-	patch(entity: Entity): Patch {
-		return {
-			entities: this.statements.entities(entity.id).all(),
-			arguments: this.statements.edges(entity.id).all(),
-		};
-	}
+	/**
+	 * Everything needed to read these: one hop outwards for the
+	 * neighbourhood, and the whole closure downwards, since a statement says
+	 * nothing without its arguments. Asking for several merges their patches.
+	 */
+	patch(...of: Entity[]): Patch {
+		const entities = new Map<string, EntityRow>();
+		const args = new Map<string, RelationArgumentRow>();
 
-	searchPatch(text: string, limit = 50, offset = 0): Patch {
-		return {
-			entities: this.query({ name: "search", params: { query: text, limit, offset } }).run(),
-			arguments: [],
-		};
-	}
+		for (const entity of of) {
+			for (const row of this.statements.entities(entity.id).all()) {
+				entities.set(row.id, row);
+			}
 
-	private async get(target: string | number): Promise<Entity | null> {
-		const [row] = await this.query({
-			name: "getEntity",
-			params: { target: String(target) },
-		}).read();
+			for (const row of this.statements.edges(entity.id).all()) {
+				args.set(row.id, row);
+			}
+		}
 
-		return row ? this.wrap(row) : null;
+		return { entities: [...entities.values()], arguments: [...args.values()] };
 	}
 
 	private wrap(row: EntityRow): Entity {
@@ -239,9 +257,11 @@ export function createDatabase(adapter: DatabaseAdapter, options: DbOptions = {}
 }
 
 export { call, createQuery } from "./query";
-export type { Api, Call, DbOptions, Query, Statements } from "./query";
+export type { Api, Call, DbOptions, Kind, Query, Statements } from "./query";
 export { schema } from "./statements";
-export { statementKey } from "./key";
+export { escaped, form, parse, statementKey, write, WrittenError } from "./key";
+export { toMathml, toTypst } from "./typst";
+export type { Written } from "./key";
 export { headName, rows, tree } from "./table";
 export type { Cell, Tree } from "./table";
 export { Entity };

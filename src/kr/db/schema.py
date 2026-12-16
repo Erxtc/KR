@@ -32,7 +32,7 @@ class Entity(SQLModel, table=True):
         sa_column=Column(Integer, nullable=False, default=Type.str),
     )
 
-    name: str | None = Field(default=None, index=True)
+    name: str | None = Field(default=None, unique=True, index=True)
     definition: str | None = Field(default=None, unique=True)
 
     relation_type_id: UUID | None = Field(
@@ -41,19 +41,20 @@ class Entity(SQLModel, table=True):
         default=None,
     )
 
-    arguments_hash: str | None = Field(
+    hash: str | None = Field(
         default=None,
         unique=True,
         index=True,
     )
 
     __table_args__ = (
+        Index("ix_entity_type_name", "type", "name"),
         CheckConstraint(
             """
             (
                 type = 0
                 AND name IS NOT NULL
-                AND arguments_hash IS NULL
+                AND hash IS NULL
                 AND relation_type_id IS NULL
             )
             OR
@@ -61,7 +62,7 @@ class Entity(SQLModel, table=True):
                 type = 1
                 AND name IS NOT NULL
                 AND definition IS NULL
-                AND arguments_hash IS NULL
+                AND hash IS NULL
                 AND relation_type_id IS NULL
             )
             OR
@@ -69,13 +70,39 @@ class Entity(SQLModel, table=True):
                 type = 2
                 AND name IS NULL
                 AND definition IS NULL
-                AND arguments_hash IS NOT NULL
+                AND hash IS NOT NULL
                 AND relation_type_id IS NOT NULL
             )
             """,
             name="entity_type_constraint",
         ),
     )
+
+    @property
+    def form(self) -> str:
+        """
+        What this is, written out: `region(Sweden)`, `∈(element, set)`.
+
+        A str or a number is its own name. A relationship has no name of its
+        own, so it is its relation type over its arguments, each of them
+        written out the same way.
+        """
+        from kr.db import key
+
+        if self.type != Type.relationship:
+            return key.escaped(self.name or "")
+
+        return key.form(
+            self.relation().form,
+            [argument.form for argument in self.edges()],
+        )
+
+    @property
+    def key(self) -> str:
+        """The hash of what this says."""
+        from kr.db import key
+
+        return key.statement_key(self.form)
 
     def f(self, *arguments: Entity) -> Entity:
         """Create a relationship using this entity as its relation type."""
@@ -160,7 +187,10 @@ class RelationArgument(SQLModel, table=True):
     __tablename__ = "relation_argument"
 
     id: UUID = Field(default_factory=uuid7, primary_key=True)
-    index: float = Field(index=True)
+
+    # The order is only ever read within one relation, so it is indexed
+    # there and not on its own.
+    index: float
 
     entity_id: UUID = Field(foreign_key="entity.id")
     relation_id: UUID = Field(foreign_key="entity.id")
@@ -171,6 +201,13 @@ class RelationArgument(SQLModel, table=True):
             "entity_id",
             name="uq_ra_relation_entity",
         ),
+        # Reading a statement: one relation's arguments, in order.
+        Index(
+            "ix_ra_relation_index",
+            "relation_id",
+            "index",
+        ),
+        # Reading upwards: what mentions this entity.
         Index(
             "ix_ra_entity_relation",
             "entity_id",

@@ -27,11 +27,15 @@ export function StatementTable(props: Props) @{
 					@for (const row of table()) {
 						<tr class={row === first() ? 'roles' : 'values'}>
 							@if (row === first()) {
-								<td class='head' rowSpan={table().length}>{props.statement.text}</td>
+								<td class='head' rowSpan={table().length}>
+									{props.statement.text}
+								</td>
 							}
 
 							@for (const cell of row) {
-								<td class='cell' colSpan={cell.span}>{cell.text}</td>
+								<td class='cell' colSpan={cell.span}>
+									{cell.text}
+								</td>
 							}
 						</tr>
 					}

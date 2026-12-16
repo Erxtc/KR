@@ -6,10 +6,15 @@ const name = z.string().trim().min(1);
 const count = z.int().min(0);
 const id = z.string().regex(/^[0-9a-f]{32}$/);
 
+/** Which kind of thing to answer with, named rather than numbered. */
+const kind = z.enum(["str", "number", "relationship"]).optional();
+
 export const call = z.discriminatedUnion("name", [
+	// An entity is addressed by its id, by its name, or by what it is; and
+	// asking for one is asking for a list with one thing in it.
 	z.object({
-		name: z.literal("getEntity"),
-		params: z.object({ target: name }),
+		name: z.literal("getEntities"),
+		params: z.object({ targets: z.array(name).min(1), type: kind }),
 	}),
 
 	z.object({
@@ -18,6 +23,7 @@ export const call = z.discriminatedUnion("name", [
 			query: name,
 			limit: count,
 			offset: count,
+			type: kind,
 		}),
 	}),
 
@@ -53,6 +59,9 @@ export const call = z.discriminatedUnion("name", [
 ]);
 
 export type Call = z.infer<typeof call>;
+
+/** A kind of thing, by name: `str`, `number` or `relationship`. */
+export type Kind = NonNullable<z.infer<typeof kind>>;
 
 export interface Api {
 	call(call: Call): Promise<Patch>;

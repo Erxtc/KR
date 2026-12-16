@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { EntityNotFoundError, createDatabase } from "../../shared/db";
+import { createDatabase } from "../../shared/db";
 import type { Api } from "../../shared/db";
 import { createBrowserDatabase } from "./sqlite";
 
@@ -7,11 +7,9 @@ const call: Api = {
 	call: async (request) => {
 		const response = await api.api.$post({ json: request });
 
-		if (!response.ok) {
-			throw new EntityNotFoundError(
-				request.name === "getEntity" ? request.params.target : request.name,
-			);
-		}
+		// Nothing found is an empty answer, so a bad status is a real fault —
+		// and the server already says what went wrong.
+		if (!response.ok) throw new Error(`${request.name}: ${await response.text()}`);
 
 		return response.json();
 	},

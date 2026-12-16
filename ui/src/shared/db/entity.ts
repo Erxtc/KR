@@ -2,6 +2,7 @@ import type { Db } from "./index";
 import type { EntityRow, EntityType } from "./types";
 
 import { Type } from "./types";
+import { escaped, form } from "./key";
 
 export class Entity {
 	constructor(
@@ -29,8 +30,25 @@ export class Entity {
 		return this.row.relation_type_id;
 	}
 
-	get argumentsHash(): string | null {
-		return this.row.arguments_hash;
+	/** What this is, as one short name for it. Statements only. */
+	get hash(): string | null {
+		return this.row.hash;
+	}
+
+	/**
+	 * What this is, written out: `region(Sweden)`, `∈(element, set)`. A str or
+	 * a number is its own name; a relationship is its relation type over its
+	 * arguments, each written out the same way.
+	 */
+	get form(): string {
+		if (!this.isRelation) return escaped(this.name ?? "");
+
+		const relationType = this.relationType;
+
+		return form(
+			relationType === null ? "" : relationType.form,
+			this.arguments.map(argument => argument.form),
+		);
 	}
 
 	get isString(): boolean {

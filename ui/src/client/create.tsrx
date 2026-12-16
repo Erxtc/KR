@@ -8,7 +8,7 @@ import { db } from './db'
 
 import { Entity, headName, tree } from '../shared/db'
 
-export function MathPage() @{
+export function ExplorePage() @{
 	// The statement being put together, and the one that came out of saving it.
 	const [building, setBuilding] = createSignal<Node | null>(null)
 	const [saved, setSaved] = createSignal<Entity | null>(null)
