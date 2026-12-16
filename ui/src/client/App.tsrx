@@ -1,13 +1,17 @@
 import { Button } from './button.tsrx'
-import { MathPage } from './math.tsrx'
+import { MathPage } from './create.tsrx'
 
 export function App() @{
 	const title = 'Knowledge Router'
 	const isMathPage = window.location.pathname === '/math'
+	const isCreatePage = window.location.pathname === '/create'
 
 	<>
 		{isMathPage ? (
 			<MathPage />
+		) : isCreatePage ? (
+			// <CreatePage />
+			<></>
 		) : (
 			<main class='container'>
 				<h1>{title}</h1>
@@ -17,6 +21,10 @@ export function App() @{
 
 				<a href='/math' class='link'>
 					View entities →
+				</a>
+
+				<a href='/math' class='link'>
+					Create →
 				</a>
 			</main>
 		)}

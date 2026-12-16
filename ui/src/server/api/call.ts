@@ -17,13 +17,36 @@ function answer(request: Call): Patch | null {
 
 			return db.searchPatch(query, limit, offset);
 		}
+
+		case "createEntity": {
+			db.apply(request);
+
+			const entity = db.findEntity(request.params.id);
+
+			return entity ? db.patch(entity) : null;
+		}
+
+		case "findStatements":
+			return db.findPatch(request.params);
+
+		case "createStatement": {
+			db.apply(request);
+
+			const entity = db.byHash(request.params.hash);
+
+			return entity ? db.patch(entity) : null;
+		}
+
+		case "deleteEntity": {
+			db.apply(request);
+
+			return { entities: [], arguments: [] };
+		}
 	}
 }
 
 export const callRoute = new Hono()
 	.post("/", async (c) => {
-
-		console.log('HERE')
 		try {
 			const body = call.safeParse(await c.req.json());
 

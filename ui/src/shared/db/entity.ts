@@ -57,6 +57,10 @@ export class Entity {
 		return this.arguments[index] ?? null;
 	}
 
+	f(...args: Entity[]): Promise<Entity> {
+		return this.db.statement(this, args);
+	}
+
 	get relationType(): Entity | null {
 		const id = this.relationTypeId;
 

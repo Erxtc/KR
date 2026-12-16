@@ -9,9 +9,15 @@ import type {
 } from "./types";
 
 const idPattern = /^[0-9a-f]{32}$/;
+const hashPattern = /^[0-9a-f]{64}$/;
 
 function isId(value: string): boolean {
 	return idPattern.test(value);
+}
+
+/** A statement can be asked for by what it is, not only by id or name. */
+function isHash(value: string): boolean {
+	return hashPattern.test(value);
 }
 
 function escapeLike(value: string): string {
@@ -21,21 +27,37 @@ function escapeLike(value: string): string {
 		.replaceAll("_", "\\_");
 }
 
+/**
+ * What a call ships: one hop outwards, and everything downwards.
+ *
+ * Outwards is the neighbourhood — the statements that mention this entity and
+ * the ones it is the relation type of. Downwards is the closure: a statement is
+ * only readable together with its arguments, and their arguments, so the whole
+ * tree comes along. The argument graph is acyclic, so this terminates.
+ */
 const related = `
-	WITH one(id) AS (SELECT ?),
-	related(id) AS (
+	WITH RECURSIVE
+	one(id) AS (SELECT ?),
+	seed(id) AS (
 		SELECT id FROM one
 		UNION
-		SELECT relation_id FROM relation_argument, one WHERE entity_id = one.id
+		SELECT relation_argument.relation_id
+		FROM relation_argument, one
+		WHERE relation_argument.entity_id = one.id
 		UNION
-		SELECT entity_id FROM relation_argument, one WHERE relation_id = one.id
+		SELECT entity.id FROM entity, one WHERE entity.relation_type_id = one.id
+	),
+	related(id) AS (
+		SELECT id FROM seed
 		UNION
-		SELECT entity.id FROM entity, one WHERE relation_type_id = one.id
+		SELECT relation_argument.entity_id
+		FROM relation_argument
+		JOIN related ON relation_argument.relation_id = related.id
 		UNION
-		SELECT entity.relation_type_id FROM entity, one
-		WHERE entity.id IN (
-			SELECT relation_id FROM relation_argument, one WHERE entity_id = one.id
-		)
+		SELECT entity.relation_type_id
+		FROM entity
+		JOIN related ON entity.id = related.id
+		WHERE entity.relation_type_id IS NOT NULL
 	)
 `;
 
@@ -52,10 +74,11 @@ export const schema = `
 	);
 
 	CREATE TABLE IF NOT EXISTS relation_argument (
+		id TEXT PRIMARY KEY,
 		relation_id TEXT NOT NULL,
 		entity_id TEXT NOT NULL,
 		"index" REAL NOT NULL,
-		PRIMARY KEY (relation_id, entity_id)
+		UNIQUE (relation_id, entity_id)
 	);
 
 	CREATE TABLE IF NOT EXISTS cache (
@@ -93,6 +116,9 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 	const byName = (name: string) =>
 		sql<EntityRow>("SELECT * FROM entity WHERE name = ? LIMIT 1", [name]);
 
+	const byHash = (hash: string) =>
+		sql<EntityRow>("SELECT * FROM entity WHERE arguments_hash = ? LIMIT 1", [hash]);
+
 	const insertEntity = (row: EntityRow): void => {
 		sql(`
 			INSERT OR REPLACE INTO entity (
@@ -115,14 +141,15 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 	const insertArgument = (row: RelationArgumentRow): void => {
 		sql(`
 			INSERT OR REPLACE INTO relation_argument (
-				relation_id, entity_id, "index"
+				id, relation_id, entity_id, "index"
 			)
-			VALUES (?, ?, ?)
-		`, [row.relation_id, row.entity_id, row.index]).run();
+			VALUES (?, ?, ?, ?)
+		`, [row.id, row.relation_id, row.entity_id, row.index]).run();
 	};
 
 	return {
-		getEntity: ({ target }) => (isId(target) ? byId(target) : byName(target)),
+		getEntity: ({ target }) =>
+			isId(target) ? byId(target) : isHash(target) ? byHash(target) : byName(target),
 
 		search: ({ query, limit, offset }) => {
 			const match = `%${escapeLike(query)}%`;
@@ -173,16 +200,138 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 
 		edges: id => sql<RelationArgumentRow>(`
 			${related}
-			SELECT relation_id, entity_id, "index"
+			SELECT id, relation_id, entity_id, "index"
 			FROM relation_argument
 			WHERE relation_id IN (SELECT id FROM related)
 		`, [id]),
+
+		byHash,
+
+		/**
+		 * Exploring: everything that says something about all of these.
+		 *
+		 * There is one walk, and it goes upwards from a thing to the
+		 * statements standing over it — along both edges, because both are
+		 * ways of being mentioned:
+		 *
+		 *   - as an argument: `Sweden` is inside `region(Sweden)`
+		 *   - as the relation type: `name` is what `name(population)` is
+		 *
+		 * So `function` reaches every function, `population` reaches
+		 * `name(population)` and everything above it, and asking for several
+		 * at once is the intersection: statements that answer to all of them.
+		 */
+		findStatements: ({ mentions }) => {
+			const above = (mention: string): Set<string> => new Set<string>(
+				sql<{ id: string }>(`
+					WITH RECURSIVE above(id) AS (
+						SELECT ?
+						UNION
+						SELECT relation_argument.relation_id
+						FROM relation_argument
+						JOIN above ON relation_argument.entity_id = above.id
+						UNION
+						SELECT entity.id
+						FROM entity
+						JOIN above ON entity.relation_type_id = above.id
+					)
+					SELECT id FROM above WHERE id != ?
+				`, [mention, mention]).all().map(row => row.id),
+			);
+
+			return {
+				run: () => { },
+
+				all: () => {
+					let found: Set<string> | null = null;
+
+					for (const mention of mentions) {
+						const reached = above(mention);
+
+						if (found === null) {
+							found = reached;
+							continue;
+						}
+
+						// Answering to one more thing can only narrow it.
+						for (const id of found) {
+							if (!reached.has(id)) found.delete(id);
+						}
+					}
+
+					const matches = found === null ? [] : [...found];
+
+					if (matches.length === 0) return [];
+
+					// One placeholder per match: the shape stays fixed.
+					return sql<EntityRow>(`
+						SELECT * FROM entity
+						WHERE type = 2 AND id IN (${matches.map(() => "?").join(", ")})
+						ORDER BY id
+					`, matches).all();
+				},
+			};
+		},
 
 		write(patch) {
 			for (const row of patch.entities) insertEntity(row);
 
 			for (const row of patch.arguments) insertArgument(row);
 		},
+
+		createEntity: ({ id, name }) =>
+			sql<EntityRow>(
+				`INSERT OR IGNORE INTO entity (id, type, name, definition) VALUES (?, 0, ?, ?)`,
+				[id, name, name],
+			),
+
+		/**
+		 * State a statement: this relation type over these arguments, in this
+		 * reading order. The hash says which statement it is, so stating one
+		 * that already exists changes nothing — whoever says it.
+		 */
+		createStatement: ({ id, relationType, hash, arguments: args }) => ({
+			all: () => [],
+
+			run: () => {
+				if (sql<EntityRow>(
+					"SELECT id FROM entity WHERE arguments_hash = ? LIMIT 1",
+					[hash],
+				).all().length > 0) return;
+
+				sql(`
+					INSERT INTO entity (id, type, relation_type_id, arguments_hash)
+					VALUES (?, 2, ?, ?)
+				`, [id, relationType, hash]).run();
+
+				args.forEach((argument, index) => {
+					sql(`
+						INSERT INTO relation_argument (
+							id, relation_id, entity_id, "index"
+						)
+						VALUES (?, ?, ?, ?)
+					`, [argument.id, id, argument.entity, index]).run();
+				});
+			},
+		}),
+
+		/**
+		 * Remove an entity, and every argument row it takes part in — both the
+		 * ones it holds and the ones holding it. Statements that mentioned it
+		 * stay, one argument shorter.
+		 */
+		deleteEntity: ({ target }) => ({
+			all: () => [],
+
+			run: () => {
+				sql(
+					`DELETE FROM relation_argument WHERE relation_id = ? OR entity_id = ?`,
+					[target, target],
+				).run();
+
+				sql(`DELETE FROM entity WHERE id = ?`, [target]).run();
+			},
+		}),
 
 		cache: {
 			read: key =>
@@ -198,6 +347,9 @@ export function createStatements(adapter: DatabaseAdapter): Statements {
 					cached_at = excluded.cached_at,
 					results = excluded.results
 			`, [key, at, JSON.stringify(patch)]).run(),
+
+			/** After a write, every cached answer is suspect. */
+			clear: () => sql(`DELETE FROM cache`).run(),
 		},
 	};
 }

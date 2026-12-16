@@ -42,6 +42,7 @@ export interface EntityRow {
 }
 
 export interface RelationArgumentRow {
+	id: string;
 	relation_id: string;
 	entity_id: string;
 	index: number;

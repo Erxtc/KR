@@ -4,6 +4,7 @@ import type { EntityRow, Patch, RelationArgumentRow, Sql } from "./types";
 
 const name = z.string().trim().min(1);
 const count = z.int().min(0);
+const id = z.string().regex(/^[0-9a-f]{32}$/);
 
 export const call = z.discriminatedUnion("name", [
 	z.object({
@@ -17,6 +18,36 @@ export const call = z.discriminatedUnion("name", [
 			query: name,
 			limit: count,
 			offset: count,
+		}),
+	}),
+
+	// The caller picks the id, so both sides of the wire agree on it.
+	z.object({
+		name: z.literal("createEntity"),
+		params: z.object({ id, name }),
+	}),
+
+	z.object({
+		name: z.literal("deleteEntity"),
+		params: z.object({ target: id }),
+	}),
+
+	// Exploring: everything that says something about all of these.
+	z.object({
+		name: z.literal("findStatements"),
+		params: z.object({ mentions: z.array(id).min(1) }),
+	}),
+
+	// A statement is its relation type over a set of arguments, and the hash
+	// says which statement that is. The caller works it out (sql cannot), and
+	// both sides then write exactly the same thing.
+	z.object({
+		name: z.literal("createStatement"),
+		params: z.object({
+			id,
+			relationType: id,
+			hash: z.string().regex(/^[0-9a-f]{64}$/),
+			arguments: z.array(z.object({ id, entity: id })).min(1),
 		}),
 	}),
 ]);
@@ -43,11 +74,14 @@ export type Statements = {
 	entities(id: string): Sql<EntityRow>;
 	edges(id: string): Sql<RelationArgumentRow>;
 
+	byHash(hash: string): Sql<EntityRow>;
+
 	write(patch: Patch): void;
 
 	cache: {
 		read(key: string): { cached_at: number } | null;
 		write(key: string, at: number, patch: Patch): void;
+		clear(): void;
 	};
 };
 

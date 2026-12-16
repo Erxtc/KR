@@ -10,6 +10,13 @@ import { schema } from "../../shared/db/statements";
 
 const STORAGE_KEY = "kr.sqlite";
 
+/**
+ * Bumped whenever the schema changes. The local database is only a copy of
+ * the server's, so an old one is thrown away and filled again rather than
+ * migrated.
+ */
+const VERSION = 1;
+
 function loadDatabase(): Promise<Uint8Array | null> {
 	return new Promise((resolve, reject) => {
 		const request = indexedDB.open("kr-storage", 1);
@@ -130,6 +137,17 @@ export async function createBrowserDatabase(): Promise<DatabaseAdapter> {
 		: new SQL.Database();
 
 	database.run("PRAGMA foreign_keys = ON");
+
+	if (database.exec("PRAGMA user_version")[0]?.values[0]?.[0] !== VERSION) {
+		for (const [name] of database.exec(
+			"SELECT name FROM sqlite_master WHERE type = 'table'",
+		)[0]?.values ?? []) {
+			database.run(`DROP TABLE IF EXISTS "${String(name)}"`);
+		}
+
+		database.run(`PRAGMA user_version = ${VERSION}`);
+	}
+
 	database.run(schema);
 
 	const adapter = createAdapter(database);

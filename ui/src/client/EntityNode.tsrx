@@ -1,95 +1,164 @@
-import { createSignal, For, Show } from 'solid-js'
+import { createSignal } from 'solid-js'
+
+import { StatementTable } from './StatementTable.tsrx'
+import { setDragging } from './draft'
 import { db } from './db'
 
+import { headName, tree } from '../shared/db'
 import type { Entity } from '../shared/db'
 
 interface Props {
 	entity: Entity
-	depth?: number
-	path?: string[]
+	onRemoved?: () => void
 }
 
-// A relation type can itself be an unnamed relationship (e.g. "function" of
-// "function" of "input"), so the visible name is whatever is at the bottom
-// of the relation type chain, same as the Python `toStr`/`to_latex`.
-function headName(entity: Entity, seen = new Set<string>()): string {
-	if (entity.name !== null) return entity.name
-
-	const relationType = entity.relationType
-
-	if (relationType === null || seen.has(entity.id)) return `Relationship ${entity.id.slice(0, 8)}`
-
-	seen.add(entity.id)
-
-	return headName(relationType, seen)
-}
-
-// The full applied form, like Python's `toStr`: a leaf is its name, a
-// relationship is `head(arg, arg, ...)` with each argument rendered the same
-// way. `depth` bounds the recursion, since a relation type can itself be a
-// relationship nested arbitrarily deep (e.g. function(function, input)).
-function entityName(entity: Entity, depth = 3): string {
-	if (entity.type !== 2) return entity.name ?? ''
-
-	const head = headName(entity)
-
-	if (depth <= 0) return head
-
-	const args = entity.arguments.map(argument => entityName(argument, depth - 1))
-
-	return args.length === 0 ? head : `${head}(${args.join(', ')})`
-}
-
+/** One statement, expandable into the statements that mention it. */
 export function EntityNode(props: Props) @{
 	const [expanded, setExpanded] = createSignal(false)
-	const [fetched, setFetched] = createSignal(false)
-	const [results, setResults] = createSignal<Entity[]>([])
+	const [loaded, setLoaded] = createSignal(false)
+	const [relations, setRelations] = createSignal<Entity[]>([])
 	const [error, setError] = createSignal('')
 
-	async function load_relations() {
+	async function toggle() {
 		setExpanded(!expanded())
 
-		if (!fetched()) {
-			setFetched(true)
+		if (loaded()) return
 
-			try {
-				const entity = await db.entity(props.entity.id)
+		setLoaded(true)
 
-				setResults(entity.relations())
-			} catch (err) {
-				setFetched(false)
-				setError(err instanceof Error ? err.message : 'Failed to load relations')
+		try {
+			const entity = await db.entity(props.entity.id)
+
+			// Statements that mention this entity, and statements it is the
+			// relation type of — an entity shows up either way.
+			const found: Entity[] = []
+			const seen = new Set<string>()
+
+			for (const statement of [...entity.relations(), ...entity.instances()]) {
+				if (seen.has(statement.id)) continue
+
+				seen.add(statement.id)
+				found.push(statement)
 			}
+
+			setRelations(found)
+		} catch (err) {
+			setLoaded(false)
+			setError(err instanceof Error ? err.message : 'Failed to load relations')
 		}
 	}
 
+	async function remove(event: MouseEvent) {
+		event.stopPropagation()
+
+		try {
+			await db.remove(props.entity)
+
+			props.onRemoved?.()
+		} catch (err) {
+			setError(err instanceof Error ? err.message : 'Failed to delete')
+			setExpanded(true)
+		}
+	}
+
+	function start(event: DragEvent) {
+		setDragging({ entity: props.entity })
+
+		event.dataTransfer?.setData('text/plain', headName(props.entity))
+	}
+
 	<>
-		<div class='entity-node'>
-			<p onClick={() => load_relations()}>
-				{(expanded() && '▼') || '▶︎'}
-				{entityName(props.entity)}
-			</p>
+		<div class='node'>
+			<div
+				class='row'
+				draggable='true'
+				onDragStart={start}
+				onDragEnd={() => setDragging(null)}
+				onClick={() => toggle()}>
+				<span class='arrow'>{expanded() ? '▼' : '▶︎'}</span>
 
-			<Show when={expanded()}>
-				<div style={'margin-left: 2rem;'}>
-					<Show when={error()}>
-						<p class='node-error'>{error()}</p>
-					</Show>
+				<StatementTable statement={tree(props.entity)} />
 
-					<p> Relations: </p>
-					<For each={results()}>
-						{entity => (
-							<>
-								@if (entity.type != 2) {
-									<p> {entityName(entity)} </p>
-								} @else {
-									<EntityNode entity={entity} />
-								}
-							</>
-						)}
-					</For>
+				<button class='delete' title='Delete' onClick={remove}>
+					✕
+				</button>
+			</div>
+
+			@if (expanded()) {
+				<div class='children'>
+					@if (error()) {
+						<p class='error'>{error()}</p>
+					}
+
+					@if (loaded() && !error() && relations().length === 0) {
+						<p class='empty'>Nothing mentions this yet.</p>
+					}
+
+					@for (const entity of relations()) {
+						<EntityNode
+							entity={entity}
+							onRemoved={() => setRelations(relations().filter(kept => kept.id !== entity.id))}
+						/>
+					}
 				</div>
-			</Show>
+			}
 		</div>
+
+		<style>
+			.row {
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				padding: 4px 0;
+				cursor: pointer;
+			}
+
+			.row:hover {
+				background: #fafafa;
+			}
+
+			.arrow {
+				width: 14px;
+				color: #888;
+				font-size: 11px;
+			}
+
+			.delete {
+				margin-left: 8px;
+				padding: 2px 7px;
+				border: 1px solid transparent;
+				border-radius: 6px;
+				background: none;
+				color: #c66;
+				cursor: pointer;
+				opacity: 0;
+				font-size: 12px;
+			}
+
+			.row:hover .delete {
+				opacity: 1;
+			}
+
+			.delete:hover {
+				border-color: #e99;
+				background: #fff5f5;
+			}
+
+			.children {
+				margin-left: 22px;
+				border-left: 1px solid #eee;
+				padding-left: 12px;
+			}
+
+			.error {
+				color: #b33;
+				font-size: 13px;
+			}
+
+			.empty {
+				color: #999;
+				font-size: 12px;
+			}
+		</style>
 	</>
 }
