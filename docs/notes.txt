@@ -65,5 +65,11 @@ Should law cases be deterministic, and Should law cases be deterministic as per
 
 We want to incentivize the organization of information, to allow for others, such as law makers, to make better descisions
 
+For a given statement, we cane evaluate assumption fragility, 
 
 Uniswap Chrome extension
+
+Theory:
+We want a 2D way of representing values: belief and confidence. However, sometimes there may be a strong correlation between confidence and sorrounding times for continuous. 
+
+The law should be predictable <- Truthful 

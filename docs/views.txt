@@ -1,0 +1,51 @@
+A custom UI to easily view, interpret, and analyze the data.
+World map view:
+Full World map background, with countries outlined, each countries background color representing a certain value over a range (countries min, countries max), like Cividis.
+A search bar that nicely allows you to select a specific function, like gdp, population, then find all functions with that name and get the country regions and '=' values we need to fill out the countries in the world map.
+
+There are 2 types of functions, so there's 2 ways to view them:
+=(function(name, input.f(region, unix_ms)), value)
+and the continuous one where the probability weight represents the scale, along with a reference point (like population(country, 2020) = xxx), so it knows the real numbers
+
+If a function type of the first one is selected, each country goes to that color value, with numbers to show.
+If the second type is shown, which is over time, theres then a horizontal bar on the bottom, from the min to max say 2020 to 2050
+Then it will show the values and colors for that time, clicking space allows it to animate over time for, with a time setting like 10s.
+We also need a selection to show cividis by increase/decrease, rather than absolute value.
+
+When you click on a country, the countries tab opens: and you can see the probability distribution for just that country and how it reflects over time.
+The UI should be a clean translation layer between the 1-0 probability market and laying out what we think the values, like population/gini/stats increase for a country in a given year will be,
+so we can lay out are predictions and stake on it.
+We also need settings for the over time 10s, and max value for the cividis, as otherwise everything is blue except for china and india.
+
+To trade multiple values of a stat like countries population over the years, we can create a certain type of view, which allows us to put in what we think the population of a country in a given year will be, or the %/abs increase/decrease, then for each year entered we have graph, I think it can be the same custom gaussian type curve with beta, prefer simplifying, this is the same as our standard graph, which lets us express the weight of our confidence for that years value over a sub-distribution of the continuous 2020-2050 years. So it translates our yearly guesses to a capital efficient way of buying it in the continuous year distribution, also given specific years reference point.
+So we have one sub-distribution on the graph per year we entered, and it nicely aggregates our beliefs and values into the continuous over the years probability distribution.
+
+
+<!-- When I click on a country,  -->
+
+//
+New page:
+--- Market creation:
+Type: Mutually exclusive
+I think each pool is just a 0-1 for just one certain outcome. If you want to bet on mutually exclusive outcomes, you can buy some yes (maybe normal sided gaussian from 50% to peak at 100%, just a UI default of YES) for team A winning and some No (opposite towards 0%) of team B winning, finding the most capital efficient amount, for your believed probabilities.
+Being mutually exclusive is a trader option, not an LP option, however LPs can still specify and say what is mutually exclusive with this and create the mutually exclusive pools, but traders don't need to follow it.
+
+Type: Number (-inf to inf or range)
+LPs can set their range
+
+In both, LPs and traders can buy/sell certain sub-distributions of the distribution
+A market can have multiple pools, as LPs can set their own ranges to numbers. The UI should handle, say if a trader want's to say the value should be 200, it efficiently gets the best prices across the different LPS which use different number ranges.
+
+For creating a probability distribution over a continuous value like the gdp and years, it should also supply the nice view above so LPs can set how much different points should cost.
+
+Create a nice UI for creating outcome markets
+
+Make nice UI for this, then I need to figure out the way this will be stored and represented on the server, and JSON parsing to the data needed.
+
+
+//
+
+Chemical reactions:
+Chemicals
+
+

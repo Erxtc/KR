@@ -19,13 +19,15 @@ def escaped(name: str) -> str:
 
 def form(relation: str, arguments: Iterable[str]) -> str:
     """
-    A relation over its arguments, both already written out.
+    A relation over its arguments, in the order the relation puts them.
 
-    The arguments are sorted, because a statement is the set of its arguments
-    and not a sequence of them: `∈(set, element)` and `∈(element, set)` are the
-    same thing said twice, and both come out as `∈(element, set)`.
+    The order belongs to the relation: `function(name, input)` says that the
+    first argument is the name and the second is the input, so an instance of
+    it needs no labels of its own. It also keeps a relation that is not
+    symmetric honest — `>(a, b)` and `>(b, a)` are different statements, which
+    they were not while the arguments were sorted.
     """
-    return f"{relation}({', '.join(sorted(arguments))})"
+    return f"{relation}({', '.join(arguments)})"
 
 
 def statement_key(written: str) -> str:

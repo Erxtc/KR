@@ -2,13 +2,24 @@ model a chemistry equation ✅
 Add numbers as entities ✅
 Queryable ✅
 
+Function notation ✅
+Math notation ✅
 Make a market where the probability distribution is the distribution of the population from 2020-2050
-Math notation
 
 represent and compare 2 countries
 Validation of a type
-Function notation
 logic notation
+
+Making UI certain types of event, like a football
+Markets UI for:
+Represent mutually exclusive markets: P(X | ℱ), P(¬X | ℱ) = P(b) + P(c)
+P(X | ℱ, X ⊔ b ⊔ c),
+P(¬X) = P(b) + P(c) - Parse this out from the defining market like above
+
+// To fill out, it needs the value
+
+
+X~Countries
 
 Render extensions
 assumptions
@@ -27,14 +38,13 @@ if the trade gets stopped beforehand they can take 50% or smth as a fine
 # Translation to math proofs..?
 # Oracles
 
-
-# Safeguards creating and deleting > 5, wait 1 min
-
 # Market for LLM model engineering
 
 # What if we design it so that, to create an entity it first needs to be linked with an instance of a class (or create a new class for that object)
-# 
 
-Classes need
-f(instance_of, [country, class_entity])
-
+ make a simple rust solana smart contract, with:
+	A liquidity pool for a certain market. A liquidity pool can have multiple lps, and the token is set by the creator (usdc, usdt,...). and has a certain range.
+	There are 2 fundamental types of markets:
+		Number (-infinity to infinity or a chosen range by the LP)
+		Outcome (A set of )
+		A market may have multiple liquidity pools as LPs can pick specific values

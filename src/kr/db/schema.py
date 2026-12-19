@@ -79,22 +79,53 @@ class Entity(SQLModel, table=True):
     )
 
     @property
+    def roles(self) -> list[str]:
+        """What this relation stands over, in the order it puts them."""
+        if self.type != Type.relationship:
+            return []
+
+        return [edge.head_name for edge in self.edges()]
+
+    @property
+    def head_name(self) -> str:
+        """The name this reads under, however deep its relation type goes."""
+        if self.type != Type.relationship:
+            return self.name or ""
+
+        return self.relation().head_name
+
+    @property
     def form(self) -> str:
         """
-        What this is, written out: `region(Sweden)`, `∈(element, set)`.
+        What this is, written out: `region(Sweden)`, `∈(element, set)`,
+        `function(name, input)(population, input(spain))`.
 
         A str or a number is its own name. A relationship has no name of its
         own, so it is its relation type over its arguments, each of them
-        written out the same way.
+        written out the same way — and whatever the relation already says is
+        not said again: an argument labelled with the very role its position
+        names loses the label.
         """
         from kr.db import key
 
         if self.type != Type.relationship:
             return key.escaped(self.name or "")
 
+        relation = self.relation()
+        roles = relation.roles
+
+        def written(argument: Entity, at: int) -> str:
+            label = at < len(roles) and argument.type == Type.relationship
+            edges = argument.edges() if label else []
+
+            if len(edges) == 1 and argument.head_name == roles[at]:
+                return edges[0].form
+
+            return argument.form
+
         return key.form(
-            self.relation().form,
-            [argument.form for argument in self.edges()],
+            relation.form,
+            [written(argument, at) for at, argument in enumerate(self.edges())],
         )
 
     @property
@@ -188,8 +219,6 @@ class RelationArgument(SQLModel, table=True):
 
     id: UUID = Field(default_factory=uuid7, primary_key=True)
 
-    # The order is only ever read within one relation, so it is indexed
-    # there and not on its own.
     index: float
 
     entity_id: UUID = Field(foreign_key="entity.id")
@@ -198,16 +227,14 @@ class RelationArgument(SQLModel, table=True):
     __table_args__ = (
         UniqueConstraint(
             "relation_id",
-            "entity_id",
-            name="uq_ra_relation_entity",
+            "index",
+            name="uq_ra_relation_index",
         ),
-        # Reading a statement: one relation's arguments, in order.
         Index(
             "ix_ra_relation_index",
             "relation_id",
             "index",
         ),
-        # Reading upwards: what mentions this entity.
         Index(
             "ix_ra_entity_relation",
             "entity_id",

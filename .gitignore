@@ -14,12 +14,12 @@ wheels/
 *.sqlite.bak-*
 
 # ui scratch
-ui/backups/
-ui/.*.log
+ui_ai/backups/
+ui_ai/.*.log
 
 
 .env
 /users
 
-ui/node_modules/*
+ui_ai/node_modules/*
 kr.*

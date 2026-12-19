@@ -1,0 +1,13 @@
+ℱ_t Represents all information known up, up to a point in time t. Markets with no t are represent no time of resolution.
+
+⊔ Represents mutual exclusivity. This is not enforced in the backend nor by the pool, the user themselves can choose weather they belief they are mutually exclusive.
+
+
+For cross-compatibility across UI, we can declare a JSON struct, representing our data type
+country_value_ = struct.f(country, value)
+country_value_.f(a, b) ->
+{
+	country: a,
+	value: b,
+}
+
