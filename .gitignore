@@ -22,4 +22,5 @@ ui_ai/.*.log
 /users
 
 ui_ai/node_modules/*
+ui/node_modules/*
 kr.*
