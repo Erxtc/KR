@@ -4,6 +4,9 @@ export const ROLES: Record<string, string[]> = {
 	   inputs, which is why it is an object and not the function's own args. */
 	input: [],
 	predict: [],
+	/* Who said something: a key, what it said, and that key's signature over
+	   what it says. Saying is not part of a statement — it is said about it. */
+	said: ["key", "statement", "signature"],
 	"set": ["entities"],
 	"list": ["entities"],
 	"()": ["start", "end"],

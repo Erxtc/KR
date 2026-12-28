@@ -4,6 +4,8 @@ import { ROLES } from '../shared/db/structure.ts'
 import { declared, intervals, parse, say } from '../shared/db'
 import type { Entity } from '../shared/db'
 import { db } from './db/index.ts'
+import { account, shortly } from './account.ts'
+import { saidBy } from './sign.ts'
 
 export function Create() @{
 	const [input, setInput] = createSignal('real_gdp(region, time_range, currency)')
@@ -31,7 +33,20 @@ export function Create() @{
 		try {
 			const out = await say(db, declared(parse(intervals(text))))
 
-			setSaid(out.made.length === 0 ? `${out.entity.form} — saved` : `${out.entity.form} — saved, new names: ${out.made.join(', ')}`)
+			// Whoever is here claims it. The statement is the same either way;
+			// this only adds who says so.
+			const mine = await saidBy(db, out.entity)
+
+			setSaid(
+				[
+					out.entity.form,
+					'saved',
+					out.made.length === 0 ? null : `new names: ${out.made.join(', ')}`,
+					mine === null ? null : `said by ${shortly(account()!.key)}`,
+				]
+					.filter(part => part !== null)
+					.join(' — '),
+			)
 
 			void look(search().trim())
 		} catch (err) {

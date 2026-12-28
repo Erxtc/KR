@@ -22,14 +22,18 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@hono/zod-validator": "^0.9.1",
+    "@solana/kit": "^8.7.0",
     "@solidjs/web": "^2.0.4",
     "@tailwindcss/vite": "^4.3.5",
     "@tsrx/solid": "^0.4.19",
+    "@wallet-standard/core": "^1.1.2",
     "better-auth": "^1.7.31",
     "hono": "^4.13.23",
+    "sats-connect": "^4.2.1",
     "solid-js": "^2.0.4",
     "sql.js": "^1.17.0",
     "tailwindcss": "^4.3.5",
+    "viem": "^2.58.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {

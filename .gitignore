@@ -24,3 +24,7 @@ ui_ai/.*.log
 ui_ai/node_modules/*
 ui/node_modules/*
 kr.*
+
+contracts/cache
+contracts/lib
+contracts/out
