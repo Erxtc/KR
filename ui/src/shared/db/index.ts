@@ -280,9 +280,12 @@ export function createDatabase(adapter: DatabaseAdapter, options: DbOptions = {}
  * exports is what is exported, and a name that would mean two things is a
  * build error rather than a quiet rename nobody reads.
  */
+export * from "./between";
 export * from "./declare";
 export * from "./intervals";
 export * from "./key";
+export * from "./look";
+export * from "./outline";
 export * from "./query";
 export * from "./say";
 export * from "./statements";

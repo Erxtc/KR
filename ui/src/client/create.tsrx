@@ -1,8 +1,9 @@
 import { createEffect, createSignal } from 'solid-js'
 
 import { ROLES } from '../shared/db/structure.ts'
-import { declared, intervals, parse, say } from '../shared/db'
+import { declared, read, say } from '../shared/db'
 import type { Entity } from '../shared/db'
+import { Outline } from './Outline.tsrx'
 import { db } from './db/index.ts'
 import { account, shortly } from './account.ts'
 import { saidBy } from './sign.ts'
@@ -31,10 +32,8 @@ export function Create() @{
 		setSaid(null)
 
 		try {
-			const out = await say(db, declared(parse(intervals(text))))
+			const out = await say(db, declared(read(text)))
 
-			// Whoever is here claims it. The statement is the same either way;
-			// this only adds who says so.
 			const mine = await saidBy(db, out.entity)
 
 			setSaid(
@@ -114,6 +113,10 @@ export function Create() @{
 				value={input()}
 				onInput={e => setInput(e.currentTarget.value)}
 			/>
+
+			<div class='mt-3'>
+				<Outline text={input()} onText={setInput} />
+			</div>
 
 			<div class='mt-3 flex items-center gap-3'>
 				<button

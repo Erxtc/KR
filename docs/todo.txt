@@ -6,6 +6,8 @@ Function notation ✅
 Math notation ✅
 Parse from str to math
 
+Cross chain verification. The user can submit signed signatures from our server of the current actual prices across chains to proof the true value.
+So instead of a cross-chain oracle, we sign the values themselves on our server and verify on chain
 
 Make a market where the probability distribution is the distribution of the population from 2020-2050
 

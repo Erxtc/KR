@@ -1,19 +1,16 @@
 export const ROLES: Record<string, string[]> = {
 	function: ["name", "input"],
-	/* What a function is given: one place holding as many entries as it has
-	   inputs, which is why it is an object and not the function's own args. */
 	input: [],
-	predict: [],
-	/* Who said something: a key, what it said, and that key's signature over
-	   what it says. Saying is not part of a statement — it is said about it. */
+	predict: ['[]'],
 	said: ["key", "statement", "signature"],
-	"set": ["entities"],
-	"list": ["entities"],
+	"list": [],
 	"()": ["start", "end"],
 	"(]": ["start", "end"],
 	"[)": ["start", "end"],
 	"[]": ["start", "end"],
 	"unix_ms": [],
+	"elements": [],
+	"∩": [],
 	"=": ["elements"],
 	"≠": ["elements"],
 	"≈": ["subject", "object"],

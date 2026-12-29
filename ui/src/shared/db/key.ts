@@ -1,4 +1,12 @@
-const structure = ["\\", ",", "(", ")"];
+/*
+ * The characters that mean something other than themselves.
+ *
+ * Brackets are in here even though the reader never looks at them: `[a, b)`
+ * is read as an interval before the reader sees it, so a name that holds a
+ * bracket has to say it is a name, or writing `[)` out would read back as the
+ * notation it was written from.
+ */
+const structure = ["\\", ",", "(", ")", "[", "]"];
 
 export function escaped(name: string): string {
 	return structure.reduce(

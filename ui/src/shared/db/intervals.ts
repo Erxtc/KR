@@ -29,6 +29,17 @@ function pieces(text: string): number {
 	return count;
 }
 
+/** Whether the character at `at` is spelled out rather than meant. */
+function spelled(text: string, at: number): boolean {
+	let from = at;
+
+	while (from > 0 && text[from - 1] === "\\") from -= 1;
+
+	// Every other backslash is itself escaped, so what is left over is what
+	// escapes the character after it.
+	return (at - from) % 2 === 1;
+}
+
 /** Where the bracket opened at `from` closes, or -1 if it never does. */
 function closes(text: string, from: number): number {
 	let depth = 0;
@@ -64,7 +75,27 @@ export function intervals(text: string): string {
 		}
 
 		const end = closes(text, at);
+
+		// A bracket spelled out is not a bracket, so there is nothing here
+		// for this one to pair with: `[\)` is the name `[)`, not an interval.
+		if (end !== -1 && spelled(text, end)) {
+			out += letter;
+			at += 1;
+
+			continue;
+		}
+
 		const inner = end === -1 ? "" : text.slice(at + 1, end);
+
+		// A pair with nothing between them is the word itself: `[)` is an
+		// entity, and `[](a, b)` is that word standing over the start and the
+		// end it brings, which is what an interval is anyway.
+		if (end !== -1 && inner.trim() === "") {
+			out += escaped(letter + text[end]!);
+			at = end + 1;
+
+			continue;
+		}
 
 		// An interval has two ends, and a bracket where a term begins is an
 		// interval or it is a mistake. Letting it through unread is worse than
